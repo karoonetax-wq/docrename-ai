@@ -1,0 +1,2885 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DocRename AI — อ่านและเปลี่ยนชื่อเอกสารอัตโนมัติด้วย Gemini</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600&family=Noto+Sans+Thai:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
+  <style>
+    :root {
+      --bg: #05080f;
+      --surface: rgba(13, 20, 38, 0.72);
+      --surface-2: rgba(9, 14, 28, 0.78);
+      --surface-3: rgba(255, 255, 255, 0.035);
+      --line: rgba(148, 197, 255, 0.12);
+      --line-strong: rgba(94, 234, 212, 0.32);
+      --text: #f1f5fb;
+      --text-2: #a9b6cf;
+      --text-3: #6f7f9c;
+      --mint: #00f5a0;
+      --cyan: #00d9f5;
+      --gold: #ffb800;
+      --orange: #ff7a00;
+      --pink: #ff2e7a;
+      --violet: #a855f7;
+      --red: #ff4d7d;
+      --grad-brand: linear-gradient(135deg, #00f5a0 0%, #00d9f5 55%, #a855f7 100%);
+      --grad-cta: linear-gradient(135deg, #ffc400 0%, #ff7a00 52%, #ff2e7a 100%);
+      --grad-mint: linear-gradient(135deg, #00f5a0 0%, #00c2ff 100%);
+      --shadow: 0 1px 0 rgba(255,255,255,0.06) inset, 0 20px 50px -20px rgba(0,0,0,0.7);
+      --radius-xl: 22px;
+      --radius-lg: 16px;
+      --radius-md: 12px;
+      --radius-sm: 9px;
+      --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+
+    body {
+      margin: 0;
+      font-family: 'Noto Sans Thai', 'Inter', system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.55;
+      min-height: 100vh;
+      -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
+    }
+
+    /* Ambient background: grid + aurora glows */
+    .bg-layer {
+      position: fixed; inset: 0; z-index: -1; pointer-events: none;
+      background:
+        radial-gradient(900px 520px at 8% -6%, rgba(0, 245, 160, 0.16), transparent 60%),
+        radial-gradient(800px 520px at 96% 4%, rgba(0, 217, 245, 0.16), transparent 60%),
+        radial-gradient(900px 600px at 50% 110%, rgba(168, 85, 247, 0.16), transparent 60%),
+        radial-gradient(500px 360px at 85% 70%, rgba(255, 168, 0, 0.08), transparent 60%);
+    }
+    .bg-layer::after {
+      content: ''; position: absolute; inset: 0;
+      background-image:
+        linear-gradient(rgba(148, 197, 255, 0.045) 1px, transparent 1px),
+        linear-gradient(90deg, rgba(148, 197, 255, 0.045) 1px, transparent 1px);
+      background-size: 44px 44px;
+      mask-image: radial-gradient(ellipse at 50% 0%, #000 30%, transparent 75%);
+      -webkit-mask-image: radial-gradient(ellipse at 50% 0%, #000 30%, transparent 75%);
+    }
+
+    @keyframes shimmer {
+      0% { transform: translateX(-180%) skewX(-22deg); }
+      100% { transform: translateX(320%) skewX(-22deg); }
+    }
+    @keyframes pulseDot {
+      0%, 100% { box-shadow: 0 0 0 0 currentColor; opacity: 1; }
+      50% { box-shadow: 0 0 0 5px transparent; opacity: 0.7; }
+    }
+    @keyframes ctaGlow {
+      0%, 100% { box-shadow: 0 10px 30px -10px rgba(255, 122, 0, 0.75), 0 0 0 1px rgba(255, 214, 102, 0.35) inset; }
+      50% { box-shadow: 0 14px 40px -8px rgba(255, 46, 122, 0.8), 0 0 0 1px rgba(255, 214, 102, 0.55) inset; }
+    }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    @keyframes fadeUp {
+      from { opacity: 0; transform: translateY(8px); }
+      to { opacity: 1; transform: translateY(0); }
+    }
+    @keyframes slideIn {
+      from { transform: translateX(100%); }
+      to { transform: translateX(0); }
+    }
+    @keyframes scan {
+      0% { top: 8%; opacity: 0; }
+      15% { opacity: 1; }
+      85% { opacity: 1; }
+      100% { top: 88%; opacity: 0; }
+    }
+
+    /* ========== Top bar ========== */
+    .topbar {
+      position: sticky; top: 0; z-index: 30;
+      background: rgba(6, 10, 20, 0.7);
+      backdrop-filter: blur(18px) saturate(140%);
+      -webkit-backdrop-filter: blur(18px) saturate(140%);
+      border-bottom: 1px solid var(--line);
+    }
+    .topbar-inner {
+      max-width: 1360px; margin: 0 auto; padding: 12px 24px;
+      display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .brand-logo {
+      width: 42px; height: 42px; border-radius: 12px; overflow: hidden; flex-shrink: 0;
+      border: 1px solid rgba(111, 255, 224, 0.45);
+      box-shadow: 0 0 22px rgba(0, 245, 160, 0.35);
+    }
+    .brand-name {
+      margin: 0; font-size: 18px; font-weight: 800; letter-spacing: -0.01em;
+      font-family: 'Inter', 'Noto Sans Thai', sans-serif;
+    }
+    .brand-name span {
+      background: var(--grad-brand); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
+    }
+    .brand-sub { margin: 0; font-size: 12px; color: var(--text-3); }
+
+    .top-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+    .pill {
+      display: inline-flex; align-items: center; gap: 8px;
+      font-size: 12.5px; font-weight: 600; padding: 7px 13px; border-radius: 999px;
+      border: 1px solid var(--line); background: var(--surface-3); color: var(--text-2);
+      white-space: nowrap; font-family: inherit;
+    }
+    button.pill { cursor: pointer; transition: border-color .2s, background .2s, transform .15s; }
+    button.pill:hover { border-color: var(--line-strong); background: rgba(0, 245, 160, 0.06); transform: translateY(-1px); }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; flex-shrink: 0; }
+    .pill.ok { color: #5dffc9; border-color: rgba(0, 245, 160, 0.4); background: rgba(0, 245, 160, 0.08); }
+    .pill.ok .dot { animation: pulseDot 2s infinite; }
+    .pill.warn { color: #ffd66b; border-color: rgba(255, 184, 0, 0.42); background: rgba(255, 184, 0, 0.08); }
+    .pill.err { color: #ff8fae; border-color: rgba(255, 77, 125, 0.45); background: rgba(255, 77, 125, 0.08); }
+    .pill.info { color: #7fe8ff; border-color: rgba(0, 217, 245, 0.38); background: rgba(0, 217, 245, 0.07); }
+
+    .icon-btn {
+      width: 38px; height: 38px; border-radius: 11px; display: inline-flex; align-items: center; justify-content: center;
+      background: var(--surface-3); border: 1px solid var(--line); color: var(--text); cursor: pointer;
+      transition: all .18s ease;
+    }
+    .icon-btn:hover { border-color: var(--line-strong); color: var(--mint); box-shadow: 0 0 16px rgba(0, 245, 160, 0.25); }
+    .icon-btn svg { width: 18px; height: 18px; }
+
+    /* ========== Layout ========== */
+    .shell { max-width: 1360px; margin: 0 auto; padding: 28px 24px 80px; }
+
+    .hero {
+      display: grid; grid-template-columns: 1fr auto; gap: 24px; align-items: end; margin-bottom: 24px;
+      animation: fadeUp .5s ease both;
+    }
+    .eyebrow {
+      display: inline-flex; align-items: center; gap: 8px;
+      font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;
+      color: var(--mint); padding: 5px 12px; border-radius: 999px;
+      background: rgba(0, 245, 160, 0.08); border: 1px solid rgba(0, 245, 160, 0.28);
+      font-family: 'Inter', sans-serif;
+    }
+    .hero h2 {
+      margin: 12px 0 6px; font-size: clamp(24px, 3vw, 34px); line-height: 1.25; font-weight: 800; letter-spacing: -0.015em;
+    }
+    .hero h2 .grad { background: var(--grad-brand); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; }
+    .hero p { margin: 0; color: var(--text-2); font-size: 14.5px; max-width: 640px; }
+
+    /* Stepper */
+    .stepper {
+      list-style: none; margin: 0; padding: 10px; display: flex; align-items: center; gap: 0;
+      background: var(--surface); border: 1px solid var(--line); border-radius: 999px;
+      backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    }
+    .step { display: flex; align-items: center; gap: 10px; padding: 4px 14px 4px 6px; border-radius: 999px; transition: background .25s; }
+    .step-dot {
+      width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center;
+      font-size: 13px; font-weight: 800; font-family: 'Inter', sans-serif;
+      background: rgba(255,255,255,0.05); border: 1px solid var(--line); color: var(--text-3);
+      transition: all .3s ease;
+    }
+    .step b { display: block; font-size: 13px; font-weight: 700; color: var(--text-2); line-height: 1.2; }
+    .step small { display: block; font-size: 11px; color: var(--text-3); line-height: 1.2; }
+    .step.is-active { background: rgba(0, 245, 160, 0.07); }
+    .step.is-active .step-dot { background: var(--grad-mint); color: #021612; border-color: transparent; box-shadow: 0 0 16px rgba(0, 245, 160, 0.6); }
+    .step.is-active b { color: #fff; }
+    .step.is-done .step-dot { background: rgba(0, 245, 160, 0.16); color: var(--mint); border-color: rgba(0, 245, 160, 0.5); }
+    .step-line { width: 26px; height: 2px; border-radius: 2px; background: var(--line); transition: background .3s; }
+    .step-line.is-done { background: var(--grad-mint); box-shadow: 0 0 8px rgba(0, 245, 160, 0.6); }
+
+    .grid-main { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr); gap: 20px; margin-bottom: 20px; }
+
+    /* Card with gradient hairline border */
+    .card {
+      position: relative;
+      background: var(--surface);
+      backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px);
+      border: 1px solid var(--line);
+      border-radius: var(--radius-xl);
+      box-shadow: var(--shadow);
+      animation: fadeUp .55s ease both;
+    }
+    .card::before {
+      content: ''; position: absolute; inset: -1px; border-radius: inherit; padding: 1px; pointer-events: none;
+      background: linear-gradient(135deg, rgba(0, 245, 160, 0.45), transparent 35%, transparent 65%, rgba(168, 85, 247, 0.4));
+      -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+      -webkit-mask-composite: xor; mask-composite: exclude;
+      opacity: 0.55;
+    }
+    .card-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+      padding: 18px 22px 0;
+    }
+    .card-title { margin: 0; font-size: 16px; font-weight: 700; display: flex; align-items: center; gap: 10px; }
+    .card-title .ico {
+      width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center;
+      background: rgba(0, 245, 160, 0.1); color: var(--mint); border: 1px solid rgba(0, 245, 160, 0.25);
+    }
+    .card-title .ico svg { width: 16px; height: 16px; }
+    .card-title .count {
+      font-size: 12px; font-weight: 700; color: var(--text-2); padding: 2px 9px; border-radius: 999px;
+      background: var(--surface-3); border: 1px solid var(--line); font-family: 'Inter', sans-serif;
+    }
+    .card-body { padding: 18px 22px 22px; }
+
+    /* ========== Buttons ========== */
+    .btn {
+      position: relative; overflow: hidden; isolation: isolate;
+      display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+      font-family: inherit; font-size: 13.5px; font-weight: 700; letter-spacing: 0.01em;
+      padding: 10px 18px; border-radius: var(--radius-md); border: 1px solid transparent;
+      cursor: pointer; white-space: nowrap; text-decoration: none;
+      transition: transform .15s ease, box-shadow .2s ease, filter .2s ease, background .2s, border-color .2s, color .2s;
+    }
+    .btn svg { width: 16px; height: 16px; flex-shrink: 0; }
+    .btn::after {
+      content: ''; position: absolute; top: -20%; left: 0; width: 40%; height: 140%; z-index: -1;
+      background: linear-gradient(90deg, transparent, rgba(255,255,255,0.55), transparent);
+      transform: translateX(-180%) skewX(-22deg); pointer-events: none;
+    }
+    .btn:hover:not(:disabled)::after { animation: shimmer .9s ease; }
+    .btn:hover:not(:disabled) { transform: translateY(-1px); filter: brightness(1.08); }
+    .btn:active:not(:disabled) { transform: scale(0.97); }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+
+    .btn-cta { background: var(--grad-cta); color: #fff; text-shadow: 0 1px 2px rgba(0,0,0,0.3); animation: ctaGlow 3s ease-in-out infinite; }
+    .btn-cta:disabled { animation: none; }
+    .btn-primary { background: var(--grad-mint); color: #03151b; box-shadow: 0 8px 24px -10px rgba(0, 245, 160, 0.8); }
+    .btn-ghost { background: var(--surface-3); color: var(--text); border-color: var(--line); }
+    .btn-ghost:hover:not(:disabled) { border-color: var(--line-strong); color: var(--mint); background: rgba(0, 245, 160, 0.06); }
+    .btn-danger { background: rgba(255, 77, 125, 0.08); color: #ff8fae; border-color: rgba(255, 77, 125, 0.35); }
+    .btn-danger:hover:not(:disabled) { background: rgba(255, 77, 125, 0.16); box-shadow: 0 0 18px rgba(255, 77, 125, 0.3); }
+    .btn-lg { padding: 13px 24px; font-size: 15px; border-radius: 14px; }
+    .btn-sm { padding: 7px 12px; font-size: 12.5px; border-radius: 9px; }
+    .btn-block { width: 100%; }
+    .btn .spinner { width: 15px; height: 15px; border: 2px solid rgba(255,255,255,0.35); border-top-color: #fff; border-radius: 50%; animation: spin .8s linear infinite; }
+
+    /* ========== Upload card ========== */
+    .dropzone {
+      position: relative; overflow: hidden;
+      border: 1.5px dashed rgba(0, 217, 245, 0.38);
+      border-radius: var(--radius-lg);
+      background:
+        radial-gradient(400px 180px at 50% 0%, rgba(0, 245, 160, 0.08), transparent 70%),
+        rgba(5, 10, 22, 0.55);
+      padding: 34px 20px 28px; text-align: center; cursor: pointer;
+      transition: border-color .25s, background .25s, box-shadow .25s;
+    }
+    .dropzone:hover, .dropzone.drag-over, .dropzone:focus-visible {
+      outline: none;
+      border-color: var(--mint);
+      box-shadow: 0 0 0 4px rgba(0, 245, 160, 0.08), 0 0 40px -10px rgba(0, 245, 160, 0.5) inset;
+    }
+    .dropzone.drag-over::after {
+      content: ''; position: absolute; left: 6%; right: 6%; height: 2px; top: 10%;
+      background: linear-gradient(90deg, transparent, var(--mint), var(--cyan), transparent);
+      box-shadow: 0 0 14px var(--mint); animation: scan 1.2s linear infinite;
+    }
+    .dz-icon {
+      width: 64px; height: 64px; margin: 0 auto 14px; border-radius: 18px; display: grid; place-items: center;
+      background: linear-gradient(135deg, rgba(0, 245, 160, 0.16), rgba(0, 217, 245, 0.12));
+      border: 1px solid rgba(0, 245, 160, 0.35); color: var(--mint);
+      box-shadow: 0 10px 30px -10px rgba(0, 245, 160, 0.6);
+    }
+    .dz-icon svg { width: 30px; height: 30px; }
+    .dz-title { font-size: 16px; font-weight: 700; margin: 0 0 4px; }
+    .dz-title u { text-decoration: none; color: var(--mint); border-bottom: 1px dashed rgba(0, 245, 160, 0.6); }
+    .dz-sub { font-size: 12.5px; color: var(--text-3); margin: 0 0 14px; }
+    .type-chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
+    .type-chip {
+      font-family: var(--mono); font-size: 10.5px; font-weight: 600; padding: 3px 8px; border-radius: 6px;
+      border: 1px solid var(--line); color: var(--text-2); background: var(--surface-3);
+    }
+    .file-status { margin-top: 12px; font-size: 12.5px; color: var(--text-2); min-height: 18px; }
+    .file-status b { color: var(--mint); }
+
+    .engine-row { margin-top: 18px; display: grid; gap: 8px; }
+    .label-sm { font-size: 12px; font-weight: 700; color: var(--text-3); text-transform: uppercase; letter-spacing: 0.06em; font-family: 'Inter', 'Noto Sans Thai', sans-serif; }
+    .segmented {
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; padding: 4px;
+      background: rgba(4, 8, 18, 0.7); border: 1px solid var(--line); border-radius: 14px;
+    }
+    .seg-btn {
+      font-family: inherit; border: 1px solid transparent; background: transparent; color: var(--text-2);
+      border-radius: 10px; padding: 9px 10px; cursor: pointer; text-align: left;
+      display: flex; align-items: center; gap: 10px; transition: all .2s ease;
+    }
+    .seg-btn svg { width: 18px; height: 18px; flex-shrink: 0; }
+    .seg-btn b { display: block; font-size: 13px; line-height: 1.2; }
+    .seg-btn small { display: block; font-size: 11px; color: var(--text-3); line-height: 1.25; }
+    .seg-btn:hover { color: #fff; background: rgba(255,255,255,0.03); }
+    .seg-btn.active {
+      color: #fff; border-color: rgba(0, 245, 160, 0.45);
+      background: linear-gradient(135deg, rgba(0, 245, 160, 0.14), rgba(0, 217, 245, 0.1));
+      box-shadow: 0 0 18px -4px rgba(0, 245, 160, 0.45);
+    }
+    .seg-btn.active svg { color: var(--mint); }
+
+    .upload-foot {
+      margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--line);
+      display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    }
+    .dest-note { font-size: 12.5px; color: var(--text-3); margin: 0; display: flex; align-items: center; gap: 8px; }
+    .dest-note svg { width: 15px; height: 15px; color: var(--cyan); flex-shrink: 0; }
+    .btn-group { display: flex; gap: 8px; flex-wrap: wrap; }
+
+    /* ========== Progress card ========== */
+    .progress-card .card-body { display: flex; flex-direction: column; align-items: center; text-align: center; height: calc(100% - 48px); }
+    .donut-wrap { position: relative; width: 176px; height: 176px; margin: 4px 0 18px; }
+    .donut-wrap::before {
+      content: ''; position: absolute; inset: 18px; border-radius: 50%;
+      background: radial-gradient(circle, rgba(0, 245, 160, 0.12), transparent 70%);
+    }
+    .donut-svg { width: 176px; height: 176px; transform: rotate(-90deg); filter: drop-shadow(0 0 10px rgba(0, 245, 160, 0.45)); }
+    .donut-bg { fill: none; stroke: rgba(148, 197, 255, 0.1); stroke-width: 10; }
+    .donut-fill { fill: none; stroke: url(#neonDonutGrad); stroke-width: 10; stroke-linecap: round; transition: stroke-dashoffset .45s ease; }
+    .donut-center { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+    .donut-percent {
+      font-size: 34px; font-weight: 800; line-height: 1.05; font-family: 'Inter', sans-serif; letter-spacing: -0.02em;
+      background: linear-gradient(135deg, #fff, #6fffe0); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
+    }
+    .donut-label { font-size: 12.5px; color: var(--text-2); margin-top: 4px; }
+
+    .kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; width: 100%; margin-bottom: 14px; }
+    .kpi { padding: 11px 6px; border-radius: 12px; background: var(--surface-2); border: 1px solid var(--line); }
+    .kpi-value { font-size: 21px; font-weight: 800; line-height: 1.15; font-family: 'Inter', sans-serif; }
+    .kpi-value.success { color: #3dffbd; text-shadow: 0 0 14px rgba(0, 245, 160, 0.5); }
+    .kpi-value.review { color: #ffd66b; text-shadow: 0 0 14px rgba(255, 184, 0, 0.45); }
+    .kpi-value.error { color: var(--red); text-shadow: 0 0 14px rgba(255, 77, 125, 0.5); }
+    .kpi-label { font-size: 11.5px; color: var(--text-3); margin-top: 2px; }
+
+    .progress-status { font-size: 13.5px; font-weight: 600; color: var(--text); margin: 0 0 4px; min-height: 21px; word-break: break-word; }
+    .ai-stats { font-size: 11.5px; color: var(--text-3); margin: 0 0 16px; font-family: 'Inter', 'Noto Sans Thai', sans-serif; min-height: 17px; }
+    .progress-actions { display: grid; grid-template-columns: 1fr auto; gap: 10px; width: 100%; margin-top: auto; }
+
+    /* ========== Table card ========== */
+    .toolbar { display: flex; flex-wrap: wrap; gap: 8px; }
+    .ready-bar {
+      display: none; margin: 16px 22px 0; padding: 12px 16px; border-radius: 14px;
+      background: linear-gradient(90deg, rgba(0, 245, 160, 0.12), rgba(0, 217, 245, 0.08));
+      border: 1px solid rgba(0, 245, 160, 0.35);
+      align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+    }
+    .ready-bar span { font-size: 13px; font-weight: 600; color: #8fffe0; }
+
+    .filter-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; padding: 16px 22px; }
+    .search { position: relative; flex: 1 1 280px; max-width: 380px; }
+    .search svg { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); width: 16px; height: 16px; color: var(--text-3); }
+    .search input {
+      width: 100%; font-family: inherit; font-size: 13.5px; padding: 10px 14px 10px 38px;
+      border-radius: 12px; border: 1px solid var(--line); background: rgba(4, 8, 18, 0.7); color: #fff; outline: none;
+      transition: border-color .2s, box-shadow .2s;
+    }
+    .search input::placeholder { color: var(--text-3); }
+    .search input:focus { border-color: rgba(0, 245, 160, 0.6); box-shadow: 0 0 0 4px rgba(0, 245, 160, 0.1); }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; padding: 4px; border-radius: 12px; background: rgba(4, 8, 18, 0.6); border: 1px solid var(--line); }
+    .chip {
+      font-family: inherit; font-size: 12.5px; font-weight: 600; padding: 6px 12px; border-radius: 9px;
+      border: none; background: transparent; color: var(--text-2); cursor: pointer; transition: all .18s;
+      display: inline-flex; align-items: center; gap: 6px;
+    }
+    .chip:hover { color: #fff; }
+    .chip.active { background: var(--grad-mint); color: #03151b; box-shadow: 0 4px 14px -4px rgba(0, 245, 160, 0.7); }
+    .chip .n { font-family: 'Inter', sans-serif; font-size: 11px; opacity: .75; }
+
+    .table-wrap { overflow-x: auto; border-top: 1px solid var(--line); }
+    table { width: 100%; border-collapse: separate; border-spacing: 0; min-width: 980px; font-size: 13px; }
+    thead th {
+      position: sticky; top: 0; z-index: 1;
+      background: rgba(10, 16, 32, 0.95); color: var(--text-3);
+      font-size: 11.5px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; text-align: left;
+      padding: 11px 11px; border-bottom: 1px solid var(--line); white-space: nowrap;
+      font-family: 'Inter', 'Noto Sans Thai', sans-serif;
+    }
+    tbody td { padding: 11px 11px; border-bottom: 1px solid rgba(148, 197, 255, 0.07); vertical-align: middle; }
+    tbody tr { transition: background .15s; animation: fadeUp .3s ease both; }
+    tbody tr:hover { background: rgba(0, 217, 245, 0.045); }
+    tbody tr.row-processing { background: linear-gradient(90deg, rgba(255, 184, 0, 0.07), transparent 60%); }
+    tbody tr.row-review td:first-child { box-shadow: inset 3px 0 0 var(--gold); }
+    tbody tr.row-error td:first-child { box-shadow: inset 3px 0 0 var(--red); }
+    tbody tr:last-child td { border-bottom: none; }
+
+    .file-cell { display: flex; align-items: center; gap: 10px; min-width: 180px; max-width: 240px; }
+    .kind {
+      width: 36px; height: 40px; border-radius: 8px; flex-shrink: 0; position: relative;
+      display: grid; place-items: end center; padding-bottom: 5px;
+      font-family: 'Inter', sans-serif; font-size: 9.5px; font-weight: 800; letter-spacing: 0.04em; color: #fff;
+      clip-path: polygon(0 0, 70% 0, 100% 24%, 100% 100%, 0 100%);
+    }
+    .kind::before { content: ''; position: absolute; top: 0; right: 0; width: 30%; height: 24%; background: rgba(255,255,255,0.35); clip-path: polygon(0 0, 0 100%, 100% 100%); }
+    .k-pdf { background: linear-gradient(160deg, #ff5f7e, #c4123f); }
+    .k-img { background: linear-gradient(160deg, #b67cff, #6d28d9); }
+    .k-doc { background: linear-gradient(160deg, #4fb2ff, #1d4ed8); }
+    .k-xls { background: linear-gradient(160deg, #2fe39a, #047857); }
+    .k-ppt { background: linear-gradient(160deg, #ffb24f, #c2410c); }
+    .k-txt { background: linear-gradient(160deg, #94a3b8, #475569); }
+    .file-meta { min-width: 0; }
+    .file-name { font-weight: 600; color: #fff; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
+    .file-size { font-size: 11.5px; color: var(--text-3); font-family: 'Inter', sans-serif; }
+
+    .badge {
+      display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px;
+      font-size: 12px; font-weight: 700; white-space: nowrap; border: 1px solid transparent;
+    }
+    .badge .dot { width: 6px; height: 6px; }
+    .b-success { background: rgba(0, 245, 160, 0.1); border-color: rgba(0, 245, 160, 0.38); color: #4dffc3; }
+    .b-review { background: rgba(255, 184, 0, 0.1); border-color: rgba(255, 184, 0, 0.42); color: #ffd66b; }
+    .b-error { background: rgba(255, 77, 125, 0.1); border-color: rgba(255, 77, 125, 0.42); color: #ff8fae; }
+    .b-pending { background: rgba(148, 163, 184, 0.08); border-color: rgba(148, 163, 184, 0.28); color: #b8c4d8; }
+    .b-processing { background: rgba(0, 217, 245, 0.1); border-color: rgba(0, 217, 245, 0.42); color: #7fe8ff; }
+    .b-processing .mini-spin { width: 10px; height: 10px; border: 2px solid rgba(127, 232, 255, 0.3); border-top-color: #7fe8ff; border-radius: 50%; animation: spin .8s linear infinite; }
+
+    .engine-tag {
+      display: inline-flex; align-items: center; gap: 4px; font-family: 'Inter', sans-serif;
+      font-size: 10px; font-weight: 800; letter-spacing: 0.05em; padding: 2px 7px; border-radius: 6px; margin-right: 6px; vertical-align: 1px;
+    }
+    .tag-ai { color: #e9d5ff; background: linear-gradient(135deg, rgba(168, 85, 247, 0.35), rgba(0, 217, 245, 0.25)); border: 1px solid rgba(196, 155, 255, 0.5); }
+    .tag-ocr { color: #b8f5ff; background: rgba(0, 217, 245, 0.12); border: 1px solid rgba(0, 217, 245, 0.35); }
+    .tag-demo { color: #ffe08a; background: rgba(255, 184, 0, 0.12); border: 1px solid rgba(255, 184, 0, 0.35); }
+
+    .mono { font-family: var(--mono); font-size: 12.5px; }
+    .docno { color: #9ffcff; }
+    .rename-input {
+      width: 220px; font-family: var(--mono); font-size: 12.5px; font-weight: 600;
+      color: #4dffc3; background: rgba(4, 8, 18, 0.75);
+      border: 1px solid rgba(0, 245, 160, 0.25); border-radius: 9px; padding: 8px 10px; outline: none;
+      transition: border-color .2s, box-shadow .2s, color .2s;
+    }
+    .rename-input:hover { border-color: rgba(0, 245, 160, 0.45); }
+    .rename-input:focus { border-color: var(--mint); color: #fff; box-shadow: 0 0 0 4px rgba(0, 245, 160, 0.12); }
+    .notes-cell { font-size: 12px; color: var(--text-2); max-width: 235px; line-height: 1.45; }
+    .cust-cell { max-width: 195px; }
+    .amount { font-family: var(--mono); font-size: 12.5px; color: #ffe08a; white-space: nowrap; }
+    .row-actions { display: flex; gap: 6px; }
+    .row-btn {
+      width: 32px; height: 32px; border-radius: 9px; display: inline-flex; align-items: center; justify-content: center;
+      background: var(--surface-3); border: 1px solid var(--line); color: var(--text-2); cursor: pointer; transition: all .15s;
+    }
+    .row-btn svg { width: 15px; height: 15px; }
+    .row-btn:hover { color: var(--mint); border-color: rgba(0, 245, 160, 0.45); background: rgba(0, 245, 160, 0.07); }
+    .row-btn.re:hover { color: var(--cyan); border-color: rgba(0, 217, 245, 0.5); background: rgba(0, 217, 245, 0.08); }
+    .row-btn.dl:hover { color: var(--gold); border-color: rgba(255, 184, 0, 0.5); background: rgba(255, 184, 0, 0.08); }
+    .row-btn.rm:hover { color: var(--red); border-color: rgba(255, 77, 125, 0.5); background: rgba(255, 77, 125, 0.08); }
+    .row-btn:disabled { opacity: 0.38; cursor: not-allowed; }
+
+    /* AI Setup Banner */
+    .ai-banner {
+      display: none; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap;
+      margin-bottom: 20px; padding: 14px 18px; border-radius: var(--radius-lg);
+      background: linear-gradient(115deg, rgba(168, 85, 247, 0.14) 0%, rgba(0, 217, 245, 0.1) 52%, rgba(0, 245, 160, 0.1) 100%);
+      border: 1px solid rgba(0, 217, 245, 0.35);
+      box-shadow: 0 12px 34px -18px rgba(0, 217, 245, 0.45), 0 1px 0 rgba(255,255,255,0.08) inset;
+      animation: fadeUp .4s ease both;
+    }
+    .ai-banner.show { display: flex; }
+    .ai-banner-left { display: flex; align-items: center; gap: 13px; min-width: 0; flex: 1 1 320px; }
+    .ai-banner-ico {
+      width: 40px; height: 40px; border-radius: 12px; flex-shrink: 0; display: grid; place-items: center;
+      background: linear-gradient(135deg, rgba(168, 85, 247, 0.32), rgba(0, 245, 160, 0.25));
+      border: 1px solid rgba(111, 255, 224, 0.45); color: #7fffe0;
+      box-shadow: 0 0 18px rgba(0, 245, 160, 0.25);
+    }
+    .ai-banner-ico svg { width: 20px; height: 20px; }
+    .ai-banner-text b { display: block; font-size: 14px; color: #fff; }
+    .ai-banner-text span { display: block; font-size: 12.5px; color: var(--text-2); }
+    .ai-banner-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+
+    .pattern-preview {
+      margin-top: 8px; padding: 8px 11px; border-radius: 9px;
+      background: rgba(0, 245, 160, 0.06); border: 1px dashed rgba(0, 245, 160, 0.32);
+      font-family: var(--mono); font-size: 12px; color: #6fffe0; word-break: break-all;
+    }
+
+    .empty {
+      text-align: center; padding: 56px 20px; color: var(--text-3);
+    }
+    .empty svg { width: 46px; height: 46px; color: rgba(0, 245, 160, 0.4); margin-bottom: 10px; }
+    .empty b { display: block; color: var(--text-2); font-size: 14.5px; margin-bottom: 4px; }
+
+    .footer { text-align: center; font-size: 12px; color: var(--text-3); margin-top: 28px; }
+    .footer code { font-family: var(--mono); color: var(--text-2); }
+
+    /* ========== Modal & Drawer ========== */
+    .overlay {
+      position: fixed; inset: 0; z-index: 60; display: none;
+      background: rgba(2, 5, 12, 0.7); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+    }
+    .overlay.open { display: flex; }
+    .modal-overlay { align-items: center; justify-content: center; padding: 20px; }
+    .modal {
+      width: 100%; max-width: 980px; max-height: 90vh; display: flex; flex-direction: column; overflow: hidden;
+      background: rgba(10, 16, 32, 0.97); border: 1px solid rgba(0, 217, 245, 0.28); border-radius: 22px;
+      box-shadow: 0 30px 80px rgba(0,0,0,0.7), 0 0 40px rgba(0, 217, 245, 0.12);
+      animation: fadeUp .25s ease both;
+    }
+    .modal-head, .drawer-head {
+      display: flex; align-items: center; justify-content: space-between; gap: 12px;
+      padding: 16px 20px; border-bottom: 1px solid var(--line);
+    }
+    .modal-title { margin: 0; font-size: 16px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .modal-body { padding: 20px; overflow-y: auto; }
+    .preview-grid { display: grid; grid-template-columns: 1.2fr 1fr; gap: 18px; }
+    .preview-stage {
+      background: rgba(3, 6, 14, 0.85); border: 1px solid var(--line); border-radius: 14px;
+      min-height: 360px; max-height: 64vh; overflow: auto; display: flex; align-items: flex-start; justify-content: center; padding: 14px;
+    }
+    .preview-stage img { max-width: 100%; height: auto; border-radius: 8px; box-shadow: 0 8px 26px rgba(0,0,0,0.5); }
+    .pre-box {
+      width: 100%; white-space: pre-wrap; word-break: break-word; font-family: var(--mono); font-size: 12px; color: #d6e2f5;
+      background: rgba(3, 6, 14, 0.9); border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin: 0;
+    }
+    .meta-list { display: grid; gap: 10px; align-content: start; }
+    .meta-item { background: var(--surface-2); border: 1px solid var(--line); border-radius: 12px; padding: 10px 13px; }
+    .meta-key { font-size: 11px; color: var(--text-3); font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; }
+    .meta-val { font-size: 14px; font-weight: 600; margin-top: 2px; word-break: break-word; }
+    .meta-two { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+
+    .drawer-overlay { justify-content: flex-end; }
+    .drawer {
+      width: min(480px, 100%); height: 100%; display: flex; flex-direction: column;
+      background: rgba(8, 13, 27, 0.98); border-left: 1px solid rgba(0, 217, 245, 0.25);
+      box-shadow: -30px 0 80px rgba(0,0,0,0.6); animation: slideIn .28s cubic-bezier(.2,.8,.2,1) both;
+    }
+    .drawer-body { padding: 8px 20px 20px; overflow-y: auto; flex: 1; }
+    .drawer-foot { padding: 14px 20px; border-top: 1px solid var(--line); display: flex; justify-content: flex-end; gap: 10px; }
+    .section { padding: 18px 0; border-bottom: 1px solid var(--line); }
+    .section:last-child { border-bottom: none; }
+    .section-title { display: flex; align-items: center; gap: 10px; margin: 0 0 4px; font-size: 14.5px; font-weight: 700; }
+    .section-title svg { width: 17px; height: 17px; color: var(--mint); }
+    .section-desc { font-size: 12.5px; color: var(--text-3); margin: 0 0 14px; }
+    .section-desc a { color: var(--cyan); }
+    .field { margin-bottom: 14px; }
+    .field:last-child { margin-bottom: 0; }
+    .field label { display: block; font-size: 12.5px; font-weight: 600; color: var(--text-2); margin-bottom: 6px; }
+    .input, .select {
+      width: 100%; font-family: inherit; font-size: 13.5px; padding: 10px 12px;
+      background: rgba(4, 8, 18, 0.85); color: #fff; border: 1px solid var(--line); border-radius: 11px; outline: none;
+      transition: border-color .2s, box-shadow .2s;
+    }
+    .select option { background: #0b1222; }
+    .input:focus, .select:focus { border-color: rgba(0, 245, 160, 0.6); box-shadow: 0 0 0 4px rgba(0, 245, 160, 0.1); }
+    .input-group { display: flex; gap: 8px; }
+    .input-group .input { font-family: var(--mono); font-size: 12.5px; }
+    .check { display: flex; align-items: center; gap: 9px; font-size: 12.5px; color: var(--text-2); cursor: pointer; user-select: none; }
+    .check input { accent-color: var(--mint); width: 16px; height: 16px; }
+    .conn-result {
+      margin-top: 10px; font-size: 12.5px; padding: 9px 12px; border-radius: 10px; display: none;
+      border: 1px solid var(--line); background: var(--surface-3);
+    }
+    .conn-result.show { display: block; }
+    .conn-result.ok { color: #5dffc9; border-color: rgba(0, 245, 160, 0.4); background: rgba(0, 245, 160, 0.07); }
+    .conn-result.err { color: #ff8fae; border-color: rgba(255, 77, 125, 0.4); background: rgba(255, 77, 125, 0.07); }
+    .hint { font-size: 11.5px; color: var(--text-3); margin-top: 6px; }
+
+    /* ========== Toast ========== */
+    .toasts { position: fixed; top: 76px; right: 20px; z-index: 90; display: flex; flex-direction: column; gap: 8px; pointer-events: none; }
+    .toast {
+      pointer-events: auto; display: flex; align-items: flex-start; gap: 10px;
+      max-width: 380px; padding: 12px 15px; border-radius: 14px; font-size: 13px; font-weight: 600;
+      background: rgba(8, 20, 30, 0.96); border: 1px solid rgba(0, 245, 160, 0.45); color: #fff;
+      box-shadow: 0 14px 34px rgba(0,0,0,0.5), 0 0 22px rgba(0, 245, 160, 0.18);
+      animation: fadeUp .22s ease both; transition: opacity .25s, transform .25s;
+    }
+    .toast::before { content: ''; width: 8px; height: 8px; border-radius: 50%; margin-top: 6px; flex-shrink: 0; background: var(--mint); box-shadow: 0 0 10px var(--mint); }
+    .toast.warn { border-color: rgba(255, 184, 0, 0.5); box-shadow: 0 14px 34px rgba(0,0,0,0.5), 0 0 22px rgba(255, 184, 0, 0.2); }
+    .toast.warn::before { background: var(--gold); box-shadow: 0 0 10px var(--gold); }
+    .toast.err { border-color: rgba(255, 77, 125, 0.55); box-shadow: 0 14px 34px rgba(0,0,0,0.5), 0 0 22px rgba(255, 77, 125, 0.2); }
+    .toast.err::before { background: var(--red); box-shadow: 0 0 10px var(--red); }
+
+    /* Scrollbar */
+    ::-webkit-scrollbar { width: 10px; height: 10px; }
+    ::-webkit-scrollbar-thumb { background: rgba(148, 197, 255, 0.16); border-radius: 10px; border: 2px solid transparent; background-clip: padding-box; }
+    ::-webkit-scrollbar-thumb:hover { background: rgba(0, 245, 160, 0.3); background-clip: padding-box; border: 2px solid transparent; }
+
+    @media print {
+      body { background: #fff !important; color: #111 !important; }
+      .bg-layer, .topbar, .toasts, .grid-main, .hero, .filter-bar, .toolbar, .row-actions { display: none !important; }
+      .card { background: #fff !important; box-shadow: none !important; border-color: #ddd !important; }
+      .card::before { display: none; }
+      thead th, tbody td { color: #111 !important; background: #fff !important; }
+    }
+
+    @media (max-width: 1080px) {
+      .hero { grid-template-columns: 1fr; }
+      .stepper { justify-self: start; }
+    }
+    @media (max-width: 960px) {
+      .grid-main { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 760px) {
+      .preview-grid { grid-template-columns: 1fr; }
+    }
+    @media (max-width: 640px) {
+      .shell { padding: 20px 14px 60px; }
+      .topbar-inner { padding: 10px 14px; }
+      .brand-sub { display: none; }
+      .stepper { border-radius: 16px; flex-wrap: wrap; gap: 4px; }
+      .step-line { display: none; }
+      .segmented { grid-template-columns: 1fr; }
+      .kpi-grid { grid-template-columns: repeat(2, 1fr); }
+      .meta-two { grid-template-columns: 1fr; }
+      #netPill { display: none; }
+    }
+  </style>
+</head>
+<body>
+  <div class="bg-layer" aria-hidden="true"></div>
+
+  <!-- ===== Top bar ===== -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <div class="brand-logo" aria-hidden="true">
+          <svg viewBox="0 0 48 48" width="42" height="42" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <linearGradient id="logoBg" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="#071a2f" /><stop offset="55%" stop-color="#0b283c" /><stop offset="100%" stop-color="#17163b" />
+              </linearGradient>
+              <linearGradient id="logoDoc" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="#00f5a0" /><stop offset="55%" stop-color="#00d9f5" /><stop offset="100%" stop-color="#7c3aed" />
+              </linearGradient>
+              <linearGradient id="logoGold" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="#fff099" /><stop offset="50%" stop-color="#ffb800" /><stop offset="100%" stop-color="#ff5e00" />
+              </linearGradient>
+              <linearGradient id="logoBeam" x1="0%" y1="0%" x2="100%" y2="0%">
+                <stop offset="0%" stop-color="rgba(0,245,160,0)" /><stop offset="50%" stop-color="#6fffe0" /><stop offset="100%" stop-color="rgba(0,217,245,0)" />
+              </linearGradient>
+            </defs>
+            <rect width="48" height="48" rx="12" fill="url(#logoBg)" />
+            <circle cx="10" cy="10" r="14" fill="rgba(0,245,160,0.18)" />
+            <circle cx="40" cy="40" r="16" fill="rgba(168,85,247,0.20)" />
+            <path d="M13 10.5C13 9.12 14.12 8 15.5 8H26.5L35 16.5V37.5C35 38.88 33.88 40 32.5 40H15.5C14.12 40 13 38.88 13 37.5V10.5Z" fill="rgba(7,18,34,0.85)" stroke="url(#logoDoc)" stroke-width="2.2" />
+            <path d="M26 8.5V15C26 16.1 26.9 17 28 17H34.5" stroke="url(#logoDoc)" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none" />
+            <rect x="17.5" y="21" width="13" height="2.4" rx="1.2" fill="#6fffe0" />
+            <rect x="17.5" y="26.5" width="9.5" height="2.4" rx="1.2" fill="#38bdf8" />
+            <rect x="17.5" y="32" width="11.5" height="2.4" rx="1.2" fill="url(#logoGold)" />
+            <rect x="10" y="24.2" width="28" height="1.6" rx="0.8" fill="url(#logoBeam)" opacity="0.9" />
+            <path d="M36.5 6.5L37.9 10.1L41.5 11.5L37.9 12.9L36.5 16.5L35.1 12.9L31.5 11.5L35.1 10.1L36.5 6.5Z" fill="url(#logoGold)" />
+          </svg>
+        </div>
+        <div>
+          <h1 class="brand-name">DocRename <span>AI</span></h1>
+          <p class="brand-sub">ระบบจัดการเอกสาร — อ่านและเปลี่ยนชื่อไฟล์อัตโนมัติ</p>
+        </div>
+      </div>
+
+      <div class="top-actions">
+        <span class="pill ok" id="netPill"><span class="dot"></span><span id="netText">ออนไลน์</span></span>
+        <button type="button" class="pill warn" id="aiPill" title="ตั้งค่าการเชื่อมต่อ Gemini AI">
+          <span class="dot"></span><span id="aiPillText">AI: ยังไม่เชื่อมต่อ</span>
+        </button>
+        <button type="button" class="icon-btn" id="openSettingsBtn" title="ตั้งค่า" aria-label="ตั้งค่า">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <main class="shell">
+    <!-- ===== Hero + Stepper ===== -->
+    <section class="hero">
+      <div>
+        <span class="eyebrow">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l2.2 6.6L21 11l-6.8 2.4L12 20l-2.2-6.6L3 11l6.8-2.4z"/></svg>
+          Powered by Gemini AI
+        </span>
+        <h2>อ่านเอกสารบัญชี &amp; <span class="grad">เปลี่ยนชื่อไฟล์อัตโนมัติ</span></h2>
+        <p>แนบใบเสร็จ ใบกำกับภาษี ใบสำคัญรับ-จ่าย หรือเอกสารสแกน — AI จะอ่านเลขที่เอกสาร ลูกค้า และยอดรวม แล้วตั้งชื่อไฟล์ใหม่ให้ทันที</p>
+      </div>
+      <ol class="stepper" aria-label="ขั้นตอนการใช้งาน">
+        <li class="step is-active" id="stepCard1"><span class="step-dot">1</span><div><b>แนบไฟล์</b><small>ลากมาวาง</small></div></li>
+        <li class="step-line" id="stepLine1" aria-hidden="true"></li>
+        <li class="step" id="stepCard2"><span class="step-dot">2</span><div><b>AI อ่านเอกสาร</b><small>สร้างชื่อใหม่</small></div></li>
+        <li class="step-line" id="stepLine2" aria-hidden="true"></li>
+        <li class="step" id="stepCard3"><span class="step-dot">3</span><div><b>ดาวน์โหลด</b><small>ZIP / โฟลเดอร์</small></div></li>
+      </ol>
+    </section>
+
+    <!-- ===== AI Quick Connect Banner ===== -->
+    <section class="ai-banner" id="aiSetupBanner" aria-label="การเชื่อมต่อ Gemini AI">
+      <div class="ai-banner-left">
+        <div class="ai-banner-ico">
+          <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l2.2 6.6L21 11l-6.8 2.4L12 20l-2.2-6.6L3 11l6.8-2.4z"/></svg>
+        </div>
+        <div class="ai-banner-text">
+          <b>เชื่อมต่อ Gemini AI ออนไลน์ เพื่อความแม่นยำสูงสุด</b>
+          <span>ใส่ Gemini API Key เพื่อให้อ่านเลขที่เอกสาร ลูกค้า และยอดรวมด้วย AI (หรือใช้งานโหมด OCR ออฟไลน์ได้ทันทีโดยไม่ต้องใช้คีย์)</span>
+        </div>
+      </div>
+      <div class="ai-banner-actions">
+        <a class="btn btn-ghost btn-sm" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">รับ API Key ฟรี ↗</a>
+        <button type="button" class="btn btn-primary btn-sm" id="bannerConnectBtn">ใส่ API Key</button>
+        <button type="button" class="icon-btn" id="bannerDismissBtn" title="ซ่อนแถบนี้" aria-label="ซ่อนแถบนี้" style="width:32px;height:32px;">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+    </section>
+
+    <!-- ===== Upload + Progress ===== -->
+    <section class="grid-main">
+      <div class="card upload-card">
+        <div class="card-head">
+          <h3 class="card-title">
+            <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg></span>
+            ไฟล์แนบ
+          </h3>
+          <button type="button" class="btn btn-ghost btn-sm" id="loadDemoBtn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+            โหลดตัวอย่างเอกสาร
+          </button>
+        </div>
+        <div class="card-body">
+          <input type="file" id="fileInput" multiple accept=".pdf,.jpg,.jpeg,.png,.docx,.xlsx,.pptx,.csv,.txt" style="display:none" />
+
+          <div class="dropzone" id="dropzone" role="button" tabindex="0" aria-label="ลากไฟล์มาวางที่นี่หรือคลิกเพื่อเลือกไฟล์">
+            <div class="dz-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 14.9A7 7 0 1 1 15.7 8h1.8a4.5 4.5 0 0 1 2.5 8.2"/><path d="M12 12v9"/><path d="m16 16-4-4-4 4"/></svg>
+            </div>
+            <p class="dz-title">ลากไฟล์มาวางที่นี่ หรือ <u>คลิกเพื่อเลือกไฟล์</u></p>
+            <p class="dz-sub">เลือกได้หลายไฟล์พร้อมกัน · PDF สแกน และรูปถ่ายเอกสารก็อ่านได้</p>
+            <div class="type-chips">
+              <span class="type-chip">PDF</span><span class="type-chip">JPG</span><span class="type-chip">PNG</span>
+              <span class="type-chip">DOCX</span><span class="type-chip">XLSX</span><span class="type-chip">PPTX</span>
+              <span class="type-chip">CSV</span><span class="type-chip">TXT</span>
+            </div>
+            <div class="file-status" id="fileChooseLabel">ยังไม่มีไฟล์ที่เลือก</div>
+          </div>
+
+          <div class="engine-row">
+            <span class="label-sm">วิธีอ่านเอกสาร</span>
+            <div class="segmented" id="engineSeg" role="radiogroup" aria-label="วิธีอ่านเอกสาร">
+              <button type="button" class="seg-btn" data-engine="ai" role="radio">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z"/></svg>
+                <span><b>Gemini AI</b><small>แม่นยำสูงสุด (ออนไลน์)</small></span>
+              </button>
+              <button type="button" class="seg-btn" data-engine="auto" role="radio">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><polyline points="1 20 1 14 7 14"/><path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15"/></svg>
+                <span><b>อัตโนมัติ</b><small>AI ก่อน สำรองด้วย OCR</small></span>
+              </button>
+              <button type="button" class="seg-btn" data-engine="local" role="radio">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+                <span><b>OCR ออฟไลน์</b><small>ทำงานในเครื่อง 100%</small></span>
+              </button>
+            </div>
+          </div>
+
+          <div class="upload-foot">
+            <p class="dest-note" id="destNote">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></svg>
+              <span id="destNoteText">ปลายทาง: ดาวน์โหลดเป็นไฟล์ ZIP</span>
+            </p>
+            <div class="btn-group">
+              <button type="button" class="btn btn-ghost btn-sm" id="compressTopBtn">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 14 10 14 10 20"/><polyline points="20 10 14 10 14 4"/><line x1="14" y1="10" x2="21" y2="3"/><line x1="3" y1="21" x2="10" y2="14"/></svg>
+                ลดขนาดไฟล์
+              </button>
+              <button type="button" class="btn btn-ghost btn-sm" id="pickFolderBtn">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/><line x1="12" y1="11" x2="12" y2="17"/><line x1="9" y1="14" x2="15" y2="14"/></svg>
+                เลือกโฟลเดอร์บันทึก
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card progress-card">
+        <div class="card-head">
+          <h3 class="card-title">
+            <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg></span>
+            ความคืบหน้า
+          </h3>
+        </div>
+        <div class="card-body">
+          <div class="donut-wrap">
+            <svg class="donut-svg" viewBox="0 0 160 160">
+              <defs>
+                <linearGradient id="neonDonutGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                  <stop offset="0%" stop-color="#00f5a0" /><stop offset="55%" stop-color="#00d9f5" /><stop offset="100%" stop-color="#ffd000" />
+                </linearGradient>
+              </defs>
+              <circle class="donut-bg" cx="80" cy="80" r="66"></circle>
+              <circle class="donut-fill" id="donutCircle" cx="80" cy="80" r="66" stroke-dasharray="414.69" stroke-dashoffset="414.69"></circle>
+            </svg>
+            <div class="donut-center">
+              <div class="donut-percent" id="progressPercent">0%</div>
+              <div class="donut-label" id="progressSubLabel">พร้อมทำงาน</div>
+            </div>
+          </div>
+
+          <div class="kpi-grid">
+            <div class="kpi"><div class="kpi-value" id="kpiTotal">0</div><div class="kpi-label">ทั้งหมด</div></div>
+            <div class="kpi"><div class="kpi-value success" id="kpiSuccess">0</div><div class="kpi-label">สำเร็จ</div></div>
+            <div class="kpi"><div class="kpi-value review" id="kpiReview">0</div><div class="kpi-label">ควรตรวจ</div></div>
+            <div class="kpi"><div class="kpi-value error" id="kpiError">0</div><div class="kpi-label">ผิดพลาด</div></div>
+          </div>
+
+          <p class="progress-status" id="progressStatusText">แนบไฟล์แล้วกด “เปลี่ยนชื่อไฟล์” เพื่อเริ่มประมวลผล</p>
+          <p class="ai-stats" id="aiStatsText"></p>
+
+          <div class="progress-actions">
+            <button type="button" class="btn btn-cta btn-lg" id="processBtn">
+              <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l2.2 6.6L21 11l-6.8 2.4L12 20l-2.2-6.6L3 11l6.8-2.4z"/></svg>
+              <span>เปลี่ยนชื่อไฟล์</span>
+            </button>
+            <button type="button" class="btn btn-danger btn-lg" id="clearBtn" title="ล้างหน้าจอ" aria-label="ล้างหน้าจอ">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ===== File table ===== -->
+    <section class="card table-card">
+      <div class="card-head">
+        <h3 class="card-title">
+          <span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg></span>
+          รายการไฟล์ <span class="count" id="tableCount">0</span>
+        </h3>
+        <div class="toolbar">
+          <button type="button" class="btn btn-ghost btn-sm" id="compressTableBtn">ลดขนาดไฟล์</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="downloadXlsxBtn">รายงาน Excel</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="downloadTxtBtn">รายงาน TXT</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="downloadJsonBtn">รายงาน JSON</button>
+          <button type="button" class="btn btn-primary btn-sm" id="downloadZipBtn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            <span>ดาวน์โหลด ZIP ไฟล์ชื่อใหม่</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="ready-bar" id="downloadReadyBar">
+        <span id="downloadReadyText">ไฟล์พร้อมดาวน์โหลดแล้ว</span>
+        <a id="downloadReadyLink" class="btn btn-cta btn-sm" download>คลิกเพื่อดาวน์โหลดไฟล์ ZIP</a>
+      </div>
+
+      <div class="filter-bar">
+        <div class="search">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+          <input type="text" id="searchInput" placeholder="ค้นหาชื่อไฟล์, เลขเอกสาร, ลูกค้า..." />
+        </div>
+        <div class="chips" id="filterChips">
+          <button type="button" class="chip active" data-filter="all">ทั้งหมด <span class="n" data-count="all">0</span></button>
+          <button type="button" class="chip" data-filter="success">สำเร็จ <span class="n" data-count="success">0</span></button>
+          <button type="button" class="chip" data-filter="review">ควรตรวจ <span class="n" data-count="review">0</span></button>
+          <button type="button" class="chip" data-filter="pending">รอประมวลผล <span class="n" data-count="pending">0</span></button>
+          <button type="button" class="chip" data-filter="error">ผิดพลาด <span class="n" data-count="error">0</span></button>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>ไฟล์ต้นฉบับ</th>
+              <th>สถานะ</th>
+              <th>ประเภท</th>
+              <th>เลขเอกสาร</th>
+              <th>ชื่อไฟล์ใหม่ (แก้ไขได้)</th>
+              <th>ลูกค้า / คู่ค้า</th>
+              <th>ยอดรวม</th>
+              <th>หมายเหตุ</th>
+              <th>จัดการ</th>
+            </tr>
+          </thead>
+          <tbody id="fileTableBody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <p class="footer">DocRename AI · Build <code>2026-12-18-gemini-ai-v26</code> · ไฟล์จะถูกส่งไปยัง Google Gemini API เฉพาะเมื่อใช้โหมด AI เท่านั้น</p>
+  </main>
+
+  <div class="toasts" id="toastContainer" aria-live="polite"></div>
+
+  <!-- ===== Preview Modal ===== -->
+  <div class="overlay modal-overlay" id="previewModal" role="dialog" aria-modal="true" aria-labelledby="previewModalTitle">
+    <div class="modal">
+      <div class="modal-head">
+        <h3 class="modal-title" id="previewModalTitle">พรีวิวเอกสาร</h3>
+        <button type="button" class="icon-btn" id="closePreviewBtn" aria-label="ปิด">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="modal-body">
+        <div class="preview-grid">
+          <div class="preview-stage" id="previewStage"></div>
+          <div class="meta-list" id="previewMeta"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== Settings Drawer ===== -->
+  <div class="overlay drawer-overlay" id="settingsModal" role="dialog" aria-modal="true" aria-labelledby="settingsModalTitle">
+    <aside class="drawer">
+      <div class="drawer-head">
+        <h3 class="modal-title" id="settingsModalTitle">ตั้งค่าระบบ</h3>
+        <button type="button" class="icon-btn" id="closeSettingsBtn" aria-label="ปิด">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>
+      <div class="drawer-body">
+        <div class="section" id="aiSection">
+          <h4 class="section-title">
+            <svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l2.2 6.6L21 11l-6.8 2.4L12 20l-2.2-6.6L3 11l6.8-2.4z"/></svg>
+            เชื่อมต่อ Gemini AI
+          </h4>
+          <p class="section-desc">สร้าง API Key ฟรีได้ที่ <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a> แล้วนำมาวางด้านล่าง</p>
+
+          <div class="field">
+            <label for="apiKeyInput">Gemini API Key</label>
+            <div class="input-group">
+              <input type="password" id="apiKeyInput" class="input" placeholder="AIza..." autocomplete="off" spellcheck="false" />
+              <button type="button" class="btn btn-ghost btn-sm" id="toggleKeyBtn" title="แสดง/ซ่อน">แสดง</button>
+            </div>
+            <label class="check" style="margin-top:10px;">
+              <input type="checkbox" id="rememberKeyChk" checked /> จำ API Key ไว้ในเบราว์เซอร์เครื่องนี้
+            </label>
+          </div>
+
+          <div class="field">
+            <label for="aiModelSelect">โมเดล AI</label>
+            <select id="aiModelSelect" class="select">
+              <option value="gemini-4-hydrogen">Gemini 4 Hydrogen — สมดุล เร็วและแม่นยำสูง (แนะนำ)</option>
+              <option value="gemini-3.5-flash-lite">Gemini 3.5 Flash-Lite — เร็วพิเศษ ประหยัดโควตาสูงสุด</option>
+              <option value="gemini-4-neon">Gemini 4 Neon — แม่นยำสูงมาก สำหรับเอกสารซับซ้อน</option>
+              <option value="gemini-4-carbon">Gemini 4 Carbon — สูงสุด สำหรับเอกสารสแกนเลือน/ลายมือ</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="aiConcurrencySelect">จำนวนไฟล์ที่ส่งอ่านพร้อมกัน</label>
+            <select id="aiConcurrencySelect" class="select">
+              <option value="1">1 ไฟล์ (ปลอดภัยสำหรับ Free tier)</option>
+              <option value="3">3 ไฟล์ (แนะนำ)</option>
+              <option value="5">5 ไฟล์ (เร็วสุด — ต้องมีโควตาสูง)</option>
+            </select>
+          </div>
+
+          <button type="button" class="btn btn-primary btn-block" id="testConnBtn">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg>
+            <span>ทดสอบการเชื่อมต่อ</span>
+          </button>
+          <div class="conn-result" id="connResult"></div>
+          <p class="hint">🔒 API Key ถูกเก็บในเบราว์เซอร์ของคุณเท่านั้น และส่งตรงไปยัง Google — ไม่ผ่านเซิร์ฟเวอร์อื่น</p>
+        </div>
+
+        <div class="section">
+          <h4 class="section-title">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L7 19l-4 1 1-4z"/></svg>
+            รูปแบบชื่อไฟล์
+          </h4>
+          <p class="section-desc">เลือกรูปแบบการตั้งชื่อ — เปลี่ยนแล้วรายการที่อ่านแล้วจะอัปเดตชื่อให้ทันที</p>
+          <div class="field">
+            <label for="namingPatternSelect">รูปแบบการตั้งชื่อไฟล์ใหม่</label>
+            <select id="namingPatternSelect" class="select">
+              <option value="docNo">เลขเอกสาร (REAESHO261028-0003.pdf)</option>
+              <option value="docNo_customer">เลขเอกสาร_ลูกค้า (REAESHO261028-0003_บจก.เอสคอร์.pdf)</option>
+              <option value="type_docNo">ประเภท_เลขเอกสาร (ReceiptVoucher_REAESHO261028-0003.pdf)</option>
+              <option value="date_docNo">วันที่_เลขเอกสาร (2026-10-28_REAESHO261028-0003.pdf)</option>
+              <option value="date_docNo_customer">วันที่_เลขเอกสาร_ลูกค้า (2026-10-28_REAESHO261028-0003_บจก.เอสคอร์.pdf)</option>
+              <option value="custom">กำหนดรูปแบบเอง (Custom Template)</option>
+            </select>
+            <div class="pattern-preview" id="patternPreviewBox">ตัวอย่าง: REAESHO261028-0003.pdf</div>
+          </div>
+          <div class="field" id="customTemplateField" style="display:none;">
+            <label for="customTemplateInput">เทมเพลตชื่อไฟล์กำหนดเอง</label>
+            <input type="text" id="customTemplateInput" class="input mono" placeholder="{date}_{docNo}_{customer}" />
+            <p class="hint">ตัวแปรที่ใช้ได้: <code>{docNo}</code>, <code>{customer}</code>, <code>{type}</code>, <code>{date}</code>, <code>{amount}</code>, <code>{orig}</code></p>
+          </div>
+          <div class="field">
+            <label for="customPrefixInput">คำนำหน้าเลขเอกสารของบริษัท (คั่นด้วยจุลภาค)</label>
+            <input type="text" id="customPrefixInput" class="input" placeholder="เช่น REAESHO, AES, IV, RV, PV" />
+            <p class="hint">ช่วยให้ทั้ง AI และ OCR จับเลขเอกสารได้แม่นยำขึ้น</p>
+          </div>
+        </div>
+
+        <div class="section">
+          <h4 class="section-title">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 8h10M7 12h10M7 16h6"/></svg>
+            OCR ออฟไลน์ &amp; การลดขนาด
+          </h4>
+          <p class="section-desc">ใช้เมื่อเลือกโหมด OCR ออฟไลน์ หรือเมื่อ AI ไม่พร้อมใช้งาน</p>
+          <div class="field">
+            <label for="ocrLangSelect">ภาษา OCR</label>
+            <select id="ocrLangSelect" class="select">
+              <option value="tha+eng">ไทย + อังกฤษ (แนะนำ)</option>
+              <option value="eng">อังกฤษเท่านั้น (เร็วขึ้น)</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="compressQualitySelect">ระดับการลดขนาดไฟล์ (JPEG Quality)</label>
+            <select id="compressQualitySelect" class="select">
+              <option value="0.65">ประหยัดพื้นที่สูงสุด (65%)</option>
+              <option value="0.78">สมดุล คมชัดอ่านง่าย (78%)</option>
+              <option value="0.88">คุณภาพสูง (88%)</option>
+            </select>
+          </div>
+        </div>
+      </div>
+      <div class="drawer-foot">
+        <button type="button" class="btn btn-ghost" id="cancelSettingsBtn">ยกเลิก</button>
+        <button type="button" class="btn btn-primary" id="saveSettingsBtn">บันทึกการตั้งค่า</button>
+      </div>
+    </aside>
+  </div>
+
+  <script>
+    // ================================================================
+    //  Config
+    // ================================================================
+    if (window.pdfjsLib) {
+      pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    }
+
+    const CIRCUMFERENCE = 2 * Math.PI * 66;
+    const STORAGE_KEY = 'doc_manager_settings_v26';
+    const KEY_STORAGE = 'doc_manager_gemini_key';
+    const AI_ENDPOINT = 'https://generativelanguage.googleapis.com/v1/interactions';
+    const AI_MAX_INLINE_BYTES = 14 * 1024 * 1024;
+    const REVIEW_THRESHOLD = 75;
+    const ALLOWED_EXT = ['.pdf', '.jpg', '.jpeg', '.png', '.docx', '.xlsx', '.pptx', '.csv', '.txt'];
+
+    const DOC_TYPES = [
+      'Receipt Voucher', 'Payment Voucher', 'Journal Voucher', 'Tax Invoice', 'Invoice', 'Billing Note',
+      'Credit Note', 'Debit Note', 'Delivery Note', 'Quotation / PO', 'Withholding Tax', 'Social Security',
+      'Bank Slip / Statement', 'General Document'
+    ];
+
+    const state = {
+      items: [],
+      filter: 'all',
+      search: '',
+      isProcessing: false,
+      saveDirHandle: null,
+      bannerDismissed: false,
+      aiStats: { calls: 0, tokens: 0, ms: 0 },
+      aiConn: 'unknown', // unknown | ok | error
+      settings: {
+        engine: 'auto',
+        apiKey: '',
+        rememberKey: true,
+        aiModel: 'gemini-4-hydrogen',
+        aiConcurrency: 3,
+        namingPattern: 'docNo',
+        customTemplate: '{date}_{docNo}_{customer}',
+        ocrLang: 'tha+eng',
+        compressQuality: 0.78,
+        customPrefixes: ''
+      }
+    };
+
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) state.settings = { ...state.settings, ...JSON.parse(saved), apiKey: '' };
+      const savedKey = localStorage.getItem(KEY_STORAGE) || sessionStorage.getItem(KEY_STORAGE);
+      if (savedKey) state.settings.apiKey = savedKey;
+    } catch (e) { /* storage blocked */ }
+
+    function persistSettings() {
+      try {
+        const { apiKey, ...rest } = state.settings;
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(rest));
+        localStorage.removeItem(KEY_STORAGE);
+        sessionStorage.removeItem(KEY_STORAGE);
+        if (apiKey) {
+          (state.settings.rememberKey ? localStorage : sessionStorage).setItem(KEY_STORAGE, apiKey);
+        }
+      } catch (e) { /* ignore */ }
+    }
+
+    // ================================================================
+    //  DOM
+    // ================================================================
+    const $ = (id) => document.getElementById(id);
+    const fileInput = $('fileInput');
+    const fileChooseLabel = $('fileChooseLabel');
+    const dropzone = $('dropzone');
+    const destNoteText = $('destNoteText');
+    const pickFolderBtn = $('pickFolderBtn');
+    const compressTopBtn = $('compressTopBtn');
+    const compressTableBtn = $('compressTableBtn');
+    const processBtn = $('processBtn');
+    const clearBtn = $('clearBtn');
+    const loadDemoBtn = $('loadDemoBtn');
+    const downloadXlsxBtn = $('downloadXlsxBtn');
+    const downloadTxtBtn = $('downloadTxtBtn');
+    const downloadJsonBtn = $('downloadJsonBtn');
+    const downloadZipBtn = $('downloadZipBtn');
+    const downloadReadyBar = $('downloadReadyBar');
+    const downloadReadyText = $('downloadReadyText');
+    const downloadReadyLink = $('downloadReadyLink');
+    const fileTableBody = $('fileTableBody');
+    const tableCount = $('tableCount');
+    const searchInput = $('searchInput');
+    const filterChips = $('filterChips');
+    const donutCircle = $('donutCircle');
+    const progressPercent = $('progressPercent');
+    const progressSubLabel = $('progressSubLabel');
+    const progressStatusText = $('progressStatusText');
+    const aiStatsText = $('aiStatsText');
+    const kpiTotal = $('kpiTotal');
+    const kpiSuccess = $('kpiSuccess');
+    const kpiReview = $('kpiReview');
+    const kpiError = $('kpiError');
+    const engineSeg = $('engineSeg');
+    const netPill = $('netPill');
+    const netText = $('netText');
+    const aiPill = $('aiPill');
+    const aiPillText = $('aiPillText');
+    const aiSetupBanner = $('aiSetupBanner');
+    const bannerConnectBtn = $('bannerConnectBtn');
+    const bannerDismissBtn = $('bannerDismissBtn');
+
+    const previewModal = $('previewModal');
+    const previewModalTitle = $('previewModalTitle');
+    const previewStage = $('previewStage');
+    const previewMeta = $('previewMeta');
+
+    const settingsModal = $('settingsModal');
+    const apiKeyInput = $('apiKeyInput');
+    const toggleKeyBtn = $('toggleKeyBtn');
+    const rememberKeyChk = $('rememberKeyChk');
+    const aiModelSelect = $('aiModelSelect');
+    const aiConcurrencySelect = $('aiConcurrencySelect');
+    const testConnBtn = $('testConnBtn');
+    const connResult = $('connResult');
+    const namingPatternSelect = $('namingPatternSelect');
+    const customTemplateField = $('customTemplateField');
+    const customTemplateInput = $('customTemplateInput');
+    const patternPreviewBox = $('patternPreviewBox');
+    const ocrLangSelect = $('ocrLangSelect');
+    const compressQualitySelect = $('compressQualitySelect');
+    const customPrefixInput = $('customPrefixInput');
+    const toastContainer = $('toastContainer');
+
+    const ICONS = {
+      eye: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>',
+      refresh: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>',
+      download: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>',
+      x: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>',
+      inbox: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>'
+    };
+
+    // ================================================================
+    //  Utilities
+    // ================================================================
+    function showToast(message, type = 'info') {
+      const el = document.createElement('div');
+      el.className = 'toast' + (type === 'warn' ? ' warn' : type === 'err' ? ' err' : '');
+      el.textContent = message;
+      toastContainer.appendChild(el);
+      setTimeout(() => {
+        el.style.opacity = '0';
+        el.style.transform = 'translateX(12px)';
+        setTimeout(() => el.remove(), 260);
+      }, type === 'err' ? 5200 : 3400);
+    }
+
+    function escapeHtml(str) {
+      return String(str ?? '')
+        .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+    }
+
+    function formatBytes(bytes) {
+      if (!bytes || bytes <= 0) return '0 B';
+      const units = ['B', 'KB', 'MB', 'GB'];
+      let i = 0; let val = bytes;
+      while (val >= 1024 && i < units.length - 1) { val /= 1024; i++; }
+      return val.toFixed(i === 0 ? 0 : 1) + ' ' + units[i];
+    }
+
+    function formatNumber(n) { return Number(n || 0).toLocaleString('en-US'); }
+
+    function getExt(filename) {
+      const idx = filename.lastIndexOf('.');
+      return idx >= 0 ? filename.slice(idx).toLowerCase() : '';
+    }
+
+    function sanitizeFilename(name) {
+      return String(name || '')
+        .replace(/[\\/:*?"<>|]/g, '-')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 120);
+    }
+
+    function uid() {
+      return 'doc_' + Math.random().toString(36).slice(2, 10) + '_' + Date.now().toString(36);
+    }
+
+    function fileKind(name) {
+      const e = getExt(name);
+      if (e === '.pdf') return ['PDF', 'k-pdf'];
+      if (['.jpg', '.jpeg', '.png'].includes(e)) return ['IMG', 'k-img'];
+      if (e === '.docx') return ['DOC', 'k-doc'];
+      if (e === '.xlsx' || e === '.csv') return ['XLS', 'k-xls'];
+      if (e === '.pptx') return ['PPT', 'k-ppt'];
+      return ['TXT', 'k-txt'];
+    }
+
+    function mimeFromExt(ext) {
+      return ({ '.pdf': 'application/pdf', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.png': 'image/png' })[ext] || 'application/octet-stream';
+    }
+
+    function blobToDataUrl(blob) {
+      return new Promise((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => resolve(String(r.result));
+        r.onerror = () => reject(r.error);
+        r.readAsDataURL(blob);
+      });
+    }
+
+    async function blobToBase64(blob) {
+      const url = await blobToDataUrl(blob);
+      return url.slice(url.indexOf(',') + 1);
+    }
+
+    async function runPool(list, limit, worker) {
+      let next = 0;
+      const runners = Array.from({ length: Math.max(1, Math.min(limit, list.length)) }, async () => {
+        while (next < list.length) {
+          const i = next++;
+          await worker(list[i], i);
+        }
+      });
+      await Promise.all(runners);
+    }
+
+    // ================================================================
+    //  Demo data
+    // ================================================================
+    function createDemoCanvasDataUrl(title, docNo, customer, amount, dateStr) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 560; canvas.height = 720;
+      const ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, 560, 720);
+      ctx.strokeStyle = '#d5ddd7'; ctx.lineWidth = 2; ctx.strokeRect(24, 24, 512, 672);
+      ctx.fillStyle = '#147a3f'; ctx.fillRect(24, 24, 512, 74);
+      ctx.fillStyle = '#ffffff'; ctx.font = 'bold 22px sans-serif'; ctx.fillText(title, 44, 68);
+      ctx.fillStyle = '#1d2922'; ctx.font = 'bold 16px sans-serif'; ctx.fillText('Document No: ' + docNo, 44, 140);
+      ctx.font = '15px sans-serif'; ctx.fillStyle = '#47594e';
+      ctx.fillText('Date: ' + dateStr, 44, 172);
+      ctx.fillText('Customer / Entity: ' + (customer || '-'), 44, 204);
+      ctx.strokeStyle = '#e2e8e4'; ctx.beginPath(); ctx.moveTo(44, 232); ctx.lineTo(516, 232); ctx.stroke();
+      ctx.fillStyle = '#1d2922'; ctx.font = 'bold 15px sans-serif';
+      ctx.fillText('Description', 44, 264); ctx.fillText('Amount (THB)', 390, 264);
+      ctx.font = '14px sans-serif'; ctx.fillStyle = '#334239';
+      ctx.fillText('Accounting Document Sample Item', 44, 304); ctx.fillText(amount || '0.00', 410, 304);
+      ctx.fillStyle = '#f3f7f4'; ctx.fillRect(44, 344, 472, 54);
+      ctx.fillStyle = '#147a3f'; ctx.font = 'bold 18px sans-serif';
+      ctx.fillText('Grand Total: ' + (amount ? amount + ' THB' : '-'), 62, 378);
+      ctx.fillStyle = '#7e8c83'; ctx.font = '12px sans-serif';
+      ctx.fillText('Generated in-browser sample preview for testing export & rename', 44, 668);
+      return canvas.toDataURL('image/png');
+    }
+
+    function loadDemoData() {
+      const demos = [
+        {
+          originalName: '26112026164453.pdf', docType: 'Receipt Voucher', docNo: 'REAESHO261028-0003',
+          customer: 'บริษัท เอสคอร์ โซลูชั่น จำกัด', totalAmount: '45,800.00', docDate: '2026-10-28',
+          extractedText: 'RECEIPT VOUCHER\nDocument No: REAESHO261028-0003\nDate: 28/10/2026\nReceived From: บริษัท เอสคอร์ โซลูชั่น จำกัด\nGrand Total: 45,800.00 THB',
+          size: 248320, confidence: 97
+        },
+        {
+          originalName: 'SCAN_20261126_0012.pdf', docType: 'Tax Invoice', docNo: 'INV202611-0148',
+          customer: 'บริษัท กสิกร บิสซิเนส จำกัด', totalAmount: '18,725.00', docDate: '2026-11-26',
+          extractedText: 'ใบกำกับภาษี / TAX INVOICE\nเลขที่เอกสาร: INV202611-0148\nลูกค้า: บริษัท กสิกร บิสซิเนส จำกัด\nยอดรวมทั้งสิ้น: 18,725.00 บาท',
+          size: 184900, confidence: 95
+        },
+        {
+          originalName: 'IMG_0492_SSO.png', docType: 'Social Security', docNo: 'SSO-10-2026-สมชาย-ใจดี',
+          customer: 'นายสมชาย ใจดี', totalAmount: '750.00', docDate: '2026-10-31',
+          extractedText: 'แบบรายการแสดงการส่งเงินสมทบ สปส. 1-10\nงวดเดือน: 10/2026\nผู้ประกันตน: นายสมชาย ใจดี\nเงินสมทบ: 750.00 บาท',
+          size: 312400, confidence: 68
+        }
+      ];
+
+      state.items = demos.map((d) => {
+        const ext = getExt(d.originalName);
+        return {
+          id: uid(), file: null,
+          blob: new Blob([d.extractedText], { type: 'text/plain;charset=utf-8' }),
+          originalName: d.originalName, size: d.size, compressedSize: null,
+          status: 'success', docType: d.docType, docNo: d.docNo, docDate: d.docDate,
+          newName: buildNewFilename(d.docType, d.docNo, d.customer, d.originalName, ext, d.docDate, d.totalAmount),
+          customer: d.customer, totalAmount: d.totalAmount,
+          confidence: d.confidence, needsReview: d.confidence < REVIEW_THRESHOLD,
+          engineUsed: 'demo',
+          notes: d.confidence < REVIEW_THRESHOLD
+            ? `ข้อมูลตัวอย่าง | ความมั่นใจ ${d.confidence}% — ควรตรวจชื่อก่อนดาวน์โหลด`
+            : `ข้อมูลตัวอย่าง | ความมั่นใจ ${d.confidence}%`,
+          extractedText: d.extractedText,
+          previewUrl: createDemoCanvasDataUrl(d.docType, d.docNo, d.customer, d.totalAmount, d.docDate.split('-').reverse().join('/')),
+          isDemo: true
+        };
+      });
+
+      fileChooseLabel.innerHTML = `โหลดตัวอย่างแล้ว <b>${state.items.length}</b> ไฟล์ — กด “เปลี่ยนชื่อไฟล์” เพื่อให้ AI อ่านจริง`;
+      renderAll();
+    }
+
+    function buildNewFilename(docType, docNo, customer, originalName, ext, docDate = '', totalAmount = '', patternOverride = null, templateOverride = null) {
+      const cleanDocNo = sanitizeFilename(docNo);
+      const cleanCustomer = sanitizeFilename(customer).slice(0, 40);
+      const cleanType = sanitizeFilename(docType).replace(/\s+/g, '').replace(/\//g, '-');
+      const cleanDate = sanitizeFilename(docDate);
+      const cleanAmount = sanitizeFilename(String(totalAmount || '').replace(/,/g, ''));
+      const baseFallback = sanitizeFilename(originalName.replace(/\.[^.]+$/, ''));
+
+      let base = cleanDocNo || baseFallback;
+      const p = patternOverride || state.settings.namingPattern;
+      if (p === 'docNo_customer' && cleanDocNo && cleanCustomer) base = `${cleanDocNo}_${cleanCustomer}`;
+      else if (p === 'type_docNo' && cleanDocNo && cleanType) base = `${cleanType}_${cleanDocNo}`;
+      else if (p === 'date_docNo' && cleanDocNo && cleanDate) base = `${cleanDate}_${cleanDocNo}`;
+      else if (p === 'date_docNo_customer' && cleanDocNo) {
+        base = [cleanDate, cleanDocNo, cleanCustomer].filter(Boolean).join('_');
+      } else if (p === 'custom') {
+        const tpl = (templateOverride !== null ? templateOverride : state.settings.customTemplate) || '{docNo}';
+        const rendered = tpl
+          .replace(/\{docNo\}/gi, cleanDocNo || baseFallback)
+          .replace(/\{customer\}/gi, cleanCustomer)
+          .replace(/\{type\}/gi, cleanType)
+          .replace(/\{date\}/gi, cleanDate)
+          .replace(/\{amount\}/gi, cleanAmount)
+          .replace(/\{orig\}/gi, baseFallback)
+          .replace(/[_-]{2,}/g, '_')
+          .replace(/^[_-\s]+|[_-\s]+$/g, '');
+        base = sanitizeFilename(rendered) || cleanDocNo || baseFallback;
+      }
+      return base + ext;
+    }
+
+    // ================================================================
+    //  Gemini AI (online)
+    // ================================================================
+    const AI_SCHEMA = {
+      type: 'object',
+      properties: {
+        doc_type: { type: 'string', enum: DOC_TYPES, description: 'Closest document category.' },
+        doc_no: { type: 'string', description: 'Document / voucher / invoice number exactly as printed. Empty string if none.' },
+        doc_date: { type: 'string', description: 'Document date as YYYY-MM-DD (Gregorian). Empty string if none.' },
+        customer: { type: 'string', description: 'Counterparty name (customer, vendor, payee, received-from, insured person). Empty string if none.' },
+        total_amount: { type: 'string', description: 'Grand total formatted like 1,234.56 without currency. Empty string if none.' },
+        confidence: { type: 'number', description: '0-100 confidence that doc_no is exactly correct.' },
+        raw_text: { type: 'string', description: 'Key lines transcribed from the document header and totals, max 1200 characters.' }
+      },
+      required: ['doc_type', 'doc_no', 'doc_date', 'customer', 'total_amount', 'confidence', 'raw_text']
+    };
+
+    const AI_SYSTEM = [
+      'You are an expert reader of Thai and English accounting documents (receipts, tax invoices, vouchers, billing notes, withholding tax certificates, social security forms, bank slips).',
+      'Extract fields precisely and return JSON only, matching the schema.',
+      'Rules:',
+      '1. doc_no: the document number exactly as printed, uppercase, keep hyphens and slashes (e.g. REAESHO261028-0003, INV202611-0148, IV6811-00025, RV-2026/0045). Prefer the value next to labels such as "เลขที่", "เลขที่เอกสาร", "เลขที่ใบกำกับภาษี", "Document No.", "Doc No.", "Invoice No.", "Voucher No.", "No.".',
+      '   Never return dates, phone numbers, 13-digit tax IDs, bank account numbers or page numbers as doc_no.',
+      '   Read carefully: letters in the prefix vs digits in the running number (letter O vs digit 0, letter I/l vs digit 1, S vs 5, B vs 8). Thai ERP prefixes ending in "HO" (Head Office) use the letter O.',
+      '2. Social Security forms (สปส. 1-10) without a document number: doc_no = "SSO-MM-YYYY-<insured or employer name with spaces replaced by hyphens>".',
+      '3. If there is truly no document number, return doc_no as an empty string (do not invent one).',
+      '4. customer: the counterparty, NOT the company that issued the document in the letterhead. Keep Thai legal prefixes as printed (บริษัท ... จำกัด, ห้างหุ้นส่วนจำกัด, นาย/นาง/นางสาว).',
+      '5. total_amount: the grand total (รวมทั้งสิ้น / Grand Total / Net Total) as digits with comma thousands separators and 2 decimals.',
+      '6. doc_date: convert Buddhist Era years to Gregorian by subtracting 543 (e.g. 2569 -> 2026).',
+      '7. confidence: honest 0-100 estimate of doc_no correctness (lower it for blurry scans or ambiguous characters).'
+    ].join('\n');
+
+    function buildAiPrompt(originalName) {
+      const prefixes = (state.settings.customPrefixes || '').split(',').map((s) => s.trim()).filter(Boolean);
+      let p = `Original filename: ${originalName}\nExtract the fields from this document.`;
+      if (prefixes.length) p += `\nKnown document number prefixes used by this company: ${prefixes.join(', ')}.`;
+      return p;
+    }
+
+    function getOutputText(data) {
+      const steps = Array.isArray(data && data.steps) ? data.steps : [];
+      for (let i = steps.length - 1; i >= 0; i--) {
+        const s = steps[i];
+        if (s && s.type === 'model_output' && Array.isArray(s.content)) {
+          const t = s.content.filter((c) => c && c.type === 'text').map((c) => c.text || '').join('');
+          if (t) return t;
+        }
+      }
+      if (Array.isArray(data && data.outputs)) {
+        return data.outputs.filter((o) => o && o.type === 'text').map((o) => o.text || '').join('');
+      }
+      return '';
+    }
+
+    function safeParseJson(text) {
+      try { return JSON.parse(text); } catch (e) { /* try to locate a JSON object */ }
+      const m = String(text || '').match(/\{[\s\S]*\}/);
+      if (m) { try { return JSON.parse(m[0]); } catch (e) { /* ignore */ } }
+      throw new Error('AI ตอบกลับในรูปแบบที่อ่านไม่ได้');
+    }
+
+    function friendlyAiError(err) {
+      const msg = (err && err.message) || 'เกิดข้อผิดพลาด';
+      const st = err && err.status;
+      if (err && err.name === 'TypeError') return 'เชื่อมต่อ Gemini ไม่ได้ (ตรวจอินเทอร์เน็ต/ไฟร์วอลล์)';
+      if (st === 400 && /api key/i.test(msg)) return 'API Key ไม่ถูกต้อง';
+      if (st === 401 || st === 403) return 'API Key ไม่มีสิทธิ์ใช้งาน (' + msg + ')';
+      if (st === 404) return 'ไม่พบโมเดลนี้ — ลองเปลี่ยนโมเดลในหน้าตั้งค่า';
+      if (st === 429) return 'ใช้งานเกินโควตา/เร็วเกินไป — ลดจำนวนไฟล์พร้อมกันในหน้าตั้งค่า';
+      if (st >= 500) return 'เซิร์ฟเวอร์ Gemini ไม่พร้อม (' + st + ') ลองใหม่อีกครั้ง';
+      return msg;
+    }
+
+    async function callGemini(body) {
+      const key = (state.settings.apiKey || '').trim();
+      if (!key) { const e = new Error('ยังไม่ได้ใส่ Gemini API Key'); e.status = 0; throw e; }
+      const res = await fetch(AI_ENDPOINT, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+        body: JSON.stringify(body)
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        const e = new Error((data && data.error && data.error.message) || `HTTP ${res.status}`);
+        e.status = res.status;
+        throw e;
+      }
+      return data;
+    }
+
+    async function callGeminiWithRetry(body, retries = 3) {
+      let attempt = 0;
+      while (true) {
+        try {
+          return await callGemini(body);
+        } catch (err) {
+          const retryable = err.status === 429 || err.status >= 500 || err.name === 'TypeError';
+          if (!retryable || attempt >= retries) throw err;
+          const wait = Math.min(16000, 1500 * Math.pow(2, attempt)) + Math.random() * 600;
+          await new Promise((r) => setTimeout(r, wait));
+          attempt++;
+        }
+      }
+    }
+
+    async function prepareImageForAI(file) {
+      const ext = getExt(file.name);
+      if (file.size <= 4 * 1024 * 1024) {
+        return { data: await blobToBase64(file), mime: mimeFromExt(ext) };
+      }
+      const bmp = await createImageBitmap(file);
+      const scale = Math.min(1, 2400 / Math.max(bmp.width, bmp.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(bmp.width * scale);
+      c.height = Math.round(bmp.height * scale);
+      c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+      const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.88));
+      c.width = 0; c.height = 0;
+      return { data: await blobToBase64(blob), mime: 'image/jpeg' };
+    }
+
+    async function renderPdfPreview(file) {
+      if (!window.pdfjsLib) return null;
+      const pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
+      try {
+        const page = await pdf.getPage(1);
+        const vp = page.getViewport({ scale: 1.6 });
+        const c = document.createElement('canvas');
+        c.width = vp.width; c.height = vp.height;
+        await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+        const url = makeThumbnailDataUrl(c, 820);
+        c.width = 0; c.height = 0;
+        return url;
+      } finally {
+        try { await pdf.destroy(); } catch (e) { /* ignore */ }
+      }
+    }
+
+    async function extractOfficeOrText(file, ext) {
+      if (ext === '.txt' || ext === '.csv') return await file.text();
+      if (ext === '.xlsx' && window.XLSX) {
+        const wb = XLSX.read(await file.arrayBuffer(), { type: 'array' });
+        let combined = '';
+        for (const name of wb.SheetNames.slice(0, 3)) combined += XLSX.utils.sheet_to_csv(wb.Sheets[name]) + '\n';
+        return combined;
+      }
+      if ((ext === '.docx' || ext === '.pptx') && window.JSZip) {
+        const zip = await JSZip.loadAsync(await file.arrayBuffer());
+        let combined = '';
+        const xmlFiles = Object.keys(zip.files).filter((k) =>
+          (ext === '.docx' && k === 'word/document.xml') ||
+          (ext === '.pptx' && k.startsWith('ppt/slides/slide') && k.endsWith('.xml'))
+        );
+        for (const path of xmlFiles.slice(0, 10)) {
+          const xml = await zip.files[path].async('string');
+          combined += xml.replace(/<\/w:p>|<\/a:p>/g, '\n').replace(/<[^>]+>/g, ' ') + '\n';
+        }
+        return combined.replace(/[ \t]+/g, ' ').trim();
+      }
+      return null;
+    }
+
+    async function renderPdfPagesForAI(file) {
+      if (!window.pdfjsLib) throw new Error('ไม่พบไลบรารี PDF.js สำหรับแปลงไฟล์ขนาดใหญ่');
+      const pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
+      try {
+        const pageNums = pdf.numPages > 1 ? [1, pdf.numPages] : [1];
+        const blocks = [];
+        for (const p of pageNums) {
+          const page = await pdf.getPage(p);
+          const vp = page.getViewport({ scale: 2.0 });
+          const c = document.createElement('canvas');
+          c.width = vp.width; c.height = vp.height;
+          await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+          if (p === 1) {
+            blocks.previewUrl = makeThumbnailDataUrl(c, 820);
+          }
+          const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.86));
+          c.width = 0; c.height = 0;
+          blocks.push({ type: 'image', data: await blobToBase64(blob), mime_type: 'image/jpeg', resolution: 'high' });
+        }
+        return blocks;
+      } finally {
+        try { await pdf.destroy(); } catch (e) { /* ignore */ }
+      }
+    }
+
+    async function processWithAI(item) {
+      const ext = getExt(item.originalName);
+      const input = [];
+
+      if (!item.file) {
+        if (!item.previewUrl) throw new Error('ไม่มีข้อมูลไฟล์สำหรับส่ง AI');
+        input.push({ type: 'image', data: item.previewUrl.split(',')[1], mime_type: 'image/png', resolution: 'high' });
+      } else if (ext === '.pdf') {
+        if (item.file.size > AI_MAX_INLINE_BYTES) {
+          const imgBlocks = await renderPdfPagesForAI(item.file);
+          if (!item.previewUrl && imgBlocks.previewUrl) item.previewUrl = imgBlocks.previewUrl;
+          input.push(...imgBlocks);
+        } else {
+          if (!item.previewUrl) item.previewUrl = await renderPdfPreview(item.file).catch(() => null);
+          input.push({ type: 'document', data: await blobToBase64(item.file), mime_type: 'application/pdf' });
+        }
+      } else if (['.jpg', '.jpeg', '.png'].includes(ext)) {
+        if (!item.previewUrl) item.previewUrl = await blobToDataUrl(item.file);
+        const img = await prepareImageForAI(item.file);
+        input.push({ type: 'image', data: img.data, mime_type: img.mime, resolution: 'high' });
+      } else {
+        const text = await extractOfficeOrText(item.file, ext);
+        if (!text || !text.trim()) throw new Error('ไม่พบข้อความในไฟล์');
+        item.extractedText = text;
+        input.push({ type: 'text', text: `Document content extracted from a ${ext} file:\n"""\n${text.slice(0, 60000)}\n"""` });
+      }
+      input.push({ type: 'text', text: buildAiPrompt(item.originalName) });
+
+      const model = state.settings.aiModel;
+      const t0 = performance.now();
+      const data = await callGeminiWithRetry({
+        model,
+        store: false,
+        system_instruction: AI_SYSTEM,
+        input,
+        response_format: { type: 'text', mime_type: 'application/json', schema: AI_SCHEMA }
+      });
+      const ms = performance.now() - t0;
+      const ai = safeParseJson(getOutputText(data));
+
+      const tokens = (data.usage && data.usage.total_tokens) || 0;
+      state.aiStats.calls++;
+      state.aiStats.tokens += tokens;
+      state.aiStats.ms += ms;
+      state.aiConn = 'ok';
+      updateAiPill();
+
+      const docType = DOC_TYPES.includes(ai.doc_type) ? ai.doc_type : 'General Document';
+      let docNo = String(ai.doc_no || '').trim().replace(/\s+/g, '');
+      const customer = String(ai.customer || '').trim().replace(/\s{2,}/g, ' ').slice(0, 80);
+      const totalAmount = String(ai.total_amount || '').trim();
+      const docDate = /^\d{4}-\d{2}-\d{2}$/.test(String(ai.doc_date || '').trim()) ? String(ai.doc_date).trim() : '';
+      let confidence = Number(ai.confidence);
+      if (!Number.isFinite(confidence)) confidence = null;
+      else confidence = Math.round(confidence <= 1 ? confidence * 100 : Math.min(100, confidence));
+
+      let fallbackNote = '';
+      if (!docNo) {
+        const parts = [];
+        if (docType !== 'General Document') parts.push(docType.replace(/[\s/]+/g, ''));
+        if (docDate) parts.push(docDate);
+        if (customer) parts.push(sanitizeFilename(customer).slice(0, 30));
+        if (parts.length >= 2) {
+          docNo = parts.join('_');
+          fallbackNote = 'ไม่พบเลขเอกสาร — ตั้งชื่อจากประเภท/วันที่/ลูกค้า';
+        } else {
+          docNo = item.originalName.replace(/\.[^.]+$/, '').replace(/[^\w\u0E00-\u0E7F-]+/g, '-');
+          fallbackNote = 'ไม่พบเลขเอกสาร — ใช้ชื่อเดิม';
+        }
+        confidence = Math.min(confidence ?? 50, 50);
+      }
+
+      const needsReview = !!fallbackNote || (confidence !== null && confidence < REVIEW_THRESHOLD);
+      const parts = [`${model}`];
+      if (confidence !== null) parts.push(`ความมั่นใจ ${confidence}%`);
+      parts.push(`${formatNumber(tokens)} tokens · ${(ms / 1000).toFixed(1)}s`);
+
+      return {
+        docType, docNo, docDate, customer, totalAmount, confidence, needsReview,
+        engineUsed: 'ai',
+        extractedText: String(ai.raw_text || '').trim() || item.extractedText || '',
+        newName: buildNewFilename(docType, docNo, customer, item.originalName, ext, docDate, totalAmount),
+        notes: (fallbackNote ? fallbackNote + ' | ' : '') + parts.join(' | ')
+      };
+    }
+
+    async function testConnection() {
+      const key = apiKeyInput.value.trim();
+      if (!key) {
+        connResult.className = 'conn-result show err';
+        connResult.textContent = 'กรุณาวาง API Key ก่อนทดสอบ';
+        return;
+      }
+      const prevKey = state.settings.apiKey;
+      state.settings.apiKey = key;
+      testConnBtn.disabled = true;
+      testConnBtn.innerHTML = '<span class="spinner"></span><span>กำลังทดสอบ...</span>';
+      connResult.className = 'conn-result';
+      const t0 = performance.now();
+      try {
+        const data = await callGemini({ model: aiModelSelect.value, store: false, input: 'Reply with the single word: OK' });
+        const ms = Math.round(performance.now() - t0);
+        const reply = getOutputText(data).trim().slice(0, 40) || 'OK';
+        state.aiConn = 'ok';
+        connResult.className = 'conn-result show ok';
+        connResult.textContent = `✓ เชื่อมต่อสำเร็จ — ${aiModelSelect.value} ตอบกลับ "${reply}" ใน ${ms} ms`;
+      } catch (err) {
+        state.aiConn = 'error';
+        state.settings.apiKey = prevKey;
+        connResult.className = 'conn-result show err';
+        connResult.textContent = '✕ ' + friendlyAiError(err);
+      } finally {
+        testConnBtn.disabled = false;
+        testConnBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.55a11 11 0 0 1 14.08 0"/><path d="M1.42 9a16 16 0 0 1 21.16 0"/><path d="M8.53 16.11a6 6 0 0 1 6.95 0"/><line x1="12" y1="20" x2="12.01" y2="20"/></svg><span>ทดสอบการเชื่อมต่อ</span>';
+        updateAiPill();
+      }
+    }
+
+    // ================================================================
+    //  Local OCR engine (offline) — original rule-based pipeline
+    // ================================================================
+    const ocrWorkers = {};
+
+    async function getOcrWorker(lang) {
+      if (!window.Tesseract) return null;
+      if (ocrWorkers[lang]) return ocrWorkers[lang];
+      if (typeof Tesseract.createWorker === 'function') {
+        const w = await Tesseract.createWorker(lang);
+        ocrWorkers[lang] = w;
+        return w;
+      }
+      return null;
+    }
+
+    async function runOcrOnSource(source, lang) {
+      if (!window.Tesseract) return { text: '', confidence: null };
+      try {
+        const worker = await getOcrWorker(lang);
+        if (worker) {
+          const res = await worker.recognize(source);
+          const conf = res && res.data && typeof res.data.confidence === 'number' ? res.data.confidence.toFixed(1) : null;
+          return { text: (res && res.data && res.data.text) || '', confidence: conf };
+        }
+      } catch (err) {
+        if (ocrWorkers[lang]) {
+          try { await ocrWorkers[lang].terminate(); } catch (e) { /* ignore */ }
+          delete ocrWorkers[lang];
+        }
+      }
+      const res = await Tesseract.recognize(source, lang);
+      const conf = res && res.data && typeof res.data.confidence === 'number' ? res.data.confidence.toFixed(1) : null;
+      return { text: (res && res.data && res.data.text) || '', confidence: conf };
+    }
+
+    function cropCanvasRegion(srcCanvas, topRatio = 0, heightRatio = 0.40) {
+      const sy = Math.floor(srcCanvas.height * topRatio);
+      const sh = Math.max(1, Math.floor(srcCanvas.height * heightRatio));
+      const out = document.createElement('canvas');
+      out.width = srcCanvas.width; out.height = sh;
+      const ctx = out.getContext('2d');
+      ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, out.width, out.height);
+      ctx.drawImage(srcCanvas, 0, sy, srcCanvas.width, sh, 0, 0, out.width, sh);
+      return out;
+    }
+
+    function makeThumbnailDataUrl(srcCanvas, maxWidth = 820) {
+      const scale = Math.min(1, maxWidth / Math.max(1, srcCanvas.width));
+      const thumb = document.createElement('canvas');
+      thumb.width = Math.round(srcCanvas.width * scale);
+      thumb.height = Math.round(srcCanvas.height * scale);
+      thumb.getContext('2d').drawImage(srcCanvas, 0, 0, thumb.width, thumb.height);
+      const url = thumb.toDataURL('image/jpeg', 0.74);
+      thumb.width = 0; thumb.height = 0;
+      return url;
+    }
+
+    function hasGarbledText(text) {
+      if (!text) return true;
+      const cleaned = text.replace(/\s+/g, '');
+      if (cleaned.length < 20) return true;
+      const puaMatches = cleaned.match(/[\uE000-\uF8FF\uFFFD]/g) || [];
+      if (puaMatches.length / cleaned.length > 0.08) return true;
+      const validMatches = cleaned.match(/[A-Za-z0-9\u0E00-\u0E7F]/g) || [];
+      return (validMatches.length / cleaned.length) < 0.45;
+    }
+
+    function isLikelyDateOrPhone(candidate) {
+      const s = candidate.trim();
+      if (/^\d{1,2}[-/]\d{1,2}[-/]\d{2,4}$/.test(s)) return true;
+      if (/^\d{4}[-/]\d{1,2}[-/]\d{1,2}$/.test(s)) return true;
+      if (/^0\d{1,2}[- ]?\d{3,4}[- ]?\d{3,4}$/.test(s)) return true;
+      if (/^\d{13}$/.test(s.replace(/[- ]/g, ''))) return true;
+      if (/^(?:19|20|25)\d{2}$/.test(s)) return true;
+      return false;
+    }
+
+    function fixOcrDigits(str) {
+      return String(str || '')
+        .replace(/[Oo]/g, '0').replace(/[Il|]/g, '1').replace(/[Zz]/g, '2')
+        .replace(/[Ss]/g, '5').replace(/[Bb]/g, '8');
+    }
+
+    function normalizeVoucherCode(raw) {
+      if (!raw) return '';
+      let s = String(raw)
+        .replace(/[–—_]/g, '-')
+        .replace(/\s*([-/.])\s*/g, '$1')
+        .replace(/^[:;#.\-\s()]+|[:;#.,;\-\s()]+$/g, '')
+        .trim();
+
+      const erpMatch = s.match(/^([A-Z]{2,10}[0O]?)([0-9OILl|]{4,8})[-/\s.]([0-9OILl|]{2,6})$/i);
+      if (erpMatch) {
+        let prefix = erpMatch[1].toUpperCase();
+        if (/^(?:RE|IV|BI|PV|RV|JV|CN|DN|SR|PO|QT|DO)[A-Z]{1,6}H0$/.test(prefix)) prefix = prefix.slice(0, -1) + 'O';
+        return `${prefix}${fixOcrDigits(erpMatch[2])}-${fixOcrDigits(erpMatch[3])}`;
+      }
+
+      const genMatch = s.match(/^([A-Z]{2,10})([-/.])([0-9OILl|]{2,10})(?:([-/.])([0-9OILl|]{2,6}))?$/i);
+      if (genMatch) {
+        const prefix = genMatch[1].toUpperCase();
+        const sep1 = genMatch[2] === '.' ? '-' : genMatch[2];
+        const part1 = fixOcrDigits(genMatch[3]);
+        if (genMatch[5]) return `${prefix}${sep1}${part1}-${fixOcrDigits(genMatch[5])}`;
+        return `${prefix}${sep1}${part1}`;
+      }
+      return s.toUpperCase();
+    }
+
+    function parseDocumentText(text, originalName) {
+      const normalized = (text || '').replace(/\r/g, '\n').replace(/[：]/g, ':').replace(/[–—]/g, '-');
+      const lines = normalized.split('\n').map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
+      const flat = lines.join(' ');
+      const lower = flat.toLowerCase();
+
+      let docType = 'General Document';
+      let ruleName = 'general-doc-rules';
+
+      if (/receipt\s*voucher|สมุดรายวันรับ|ใบสำคัญรับ|\bre[a-z0]{2,8}\s*[0-9oil|]{4,}|\brv[-/]?\d{4,}/i.test(flat)) { docType = 'Receipt Voucher'; ruleName = 'accounting-voucher-rules'; }
+      else if (/payment\s*voucher|สมุดรายวันจ่าย|ใบสำคัญจ่าย|\bpv[a-z0-9-]{3,}|\bpay[-/]?\d{4,}/i.test(flat)) { docType = 'Payment Voucher'; ruleName = 'accounting-voucher-rules'; }
+      else if (/journal\s*voucher|สมุดรายวันทั่วไป|ใบสำคัญทั่วไป|ใบสำคัญลงรายวัน|\bjv[-/]?\d{4,}/i.test(flat)) { docType = 'Journal Voucher'; ruleName = 'accounting-voucher-rules'; }
+      else if (/ประกันสังคม|สปส\.?\s*1-10|social\s*security|กองทุนประกันสังคม/i.test(flat)) { docType = 'Social Security'; ruleName = 'social-security-name-rules'; }
+      else if (/หัก\s*ณ\s*ที่จ่าย|50\s*ทวิ|ภ\.?ง\.?ด\.?|withholding\s*tax|\bwht[-/]?\d{3,}/i.test(flat)) { docType = 'Withholding Tax'; ruleName = 'tax-wht-rules'; }
+      else if (/ใบลดหนี้|credit\s*note|\bcn[-/]?\d{4,}/i.test(flat)) { docType = 'Credit Note'; ruleName = 'accounting-voucher-rules'; }
+      else if (/ใบเพิ่มหนี้|debit\s*note|\bdn[-/]?\d{4,}/i.test(flat)) { docType = 'Debit Note'; ruleName = 'accounting-voucher-rules'; }
+      else if (/ใบวางบิล|billing\s*note|\b(?:bn|bl|bi)[a-z0]{0,6}\d{4,}/i.test(flat)) { docType = 'Billing Note'; ruleName = 'accounting-voucher-rules'; }
+      else if (/ใบกำกับภาษี|tax\s*invoice|ใบเสร็จรับเงิน|official\s*receipt|\b(?:inv|iv|tiv|rc)[a-z0]{0,6}\d{4,}/i.test(flat)) { docType = 'Tax Invoice'; ruleName = 'accounting-voucher-rules'; }
+      else if (/ใบแจ้งหนี้|invoice/i.test(flat)) { docType = 'Invoice'; ruleName = 'accounting-voucher-rules'; }
+      else if (/ใบส่งของ|ใบส่งสินค้า|delivery\s*(?:order|note)|\bdo[-/]?\d{4,}/i.test(flat)) { docType = 'Delivery Note'; ruleName = 'commercial-doc-rules'; }
+      else if (/ใบเสนอราคา|quotation|ใบสั่งซื้อ|purchase\s*order|\b(?:po|qt)[-/]?\d{4,}/i.test(flat)) { docType = 'Quotation / PO'; ruleName = 'commercial-doc-rules'; }
+      else if (/รายการเดินบัญชี|bank\s*statement|โอนเงินสำเร็จ|ชำระเงินสำเร็จ|krungthai|scb|kasikorn|bangkok\s*bank|ttb/i.test(lower)) { docType = 'Bank Slip / Statement'; ruleName = 'bank-transfer-rules'; }
+
+      const customPrefixes = (state.settings.customPrefixes || '')
+        .split(',').map((s) => s.trim().replace(/[^A-Za-z0-9]/g, '')).filter((s) => s.length >= 2);
+
+      let docNo = '';
+      let docNoFound = false;
+      const docNoPatterns = [];
+
+      if (customPrefixes.length) {
+        docNoPatterns.push(new RegExp('\\b((?:' + customPrefixes.join('|') + ')[A-Z0-9]{0,8}\\s*[-/_.]?\\s*[0-9OILl|]{3,10}(?:\\s*[-/_.]\\s*[0-9OILl|]{2,6})?)\\b', 'i'));
+      }
+      docNoPatterns.push(
+        /\b((?:RE|PV|RV|JV|IV|BI|CN|DN|SR)[A-Z0-9]{2,8}[0-9OILl|]{4,8}\s*[-/_.\s]\s*[0-9OILl|]{2,6})\b/i,
+        /\b((?:PV|RV|RC|JV|IV|INV|TIV|TAX|WHT|WT|PO|PR|QT|SO|DO|DN|CN|BL|BN|BI|SR|AP|AR|GR|GL|PAY|REF|BILL)[A-Z0-9]{0,6}\s*[-/_.]?\s*[0-9OILl|]{4,10}(?:\s*[-/_.]\s*[0-9OILl|]{2,6})?)\b/i,
+        /\b((?:PV|RV|RC|JV|IV|INV|TIV|TAX|WHT|PO|QT|DO|DN|CN|BL|BN)[A-Z0-9]{0,4}\s*[-/]\s*\d{2,6}\s*[-/]\s*\d{2,6})\b/i
+      );
+
+      const labelRegex = /(?:เลขที่เอกสาร|เลขที่ใบสำคัญ|เลขที่ใบกำกับภาษี|เลขที่ใบเสร็จ|เลขที่ใบแจ้งหนี้|เลขที่ใบวางบิล|เลขที่ใบสั่งซื้อ|เลขที่ใบเสนอราคา|เลขที่ใบส่งของ|เลขที่อ้างอิง|รหัสอ้างอิง|เลขอ้างอิง|เลขที่|Document\s*No\.?|Doc\.?\s*No\.?|Voucher\s*No\.?|Receipt\s*No\.?|Invoice\s*No\.?|Tax\s*Invoice\s*No\.?|Ref\.?\s*No\.?|Reference\s*(?:No\.?|ID)|Order\s*No\.?|Bill\s*No\.?|Quote\s*No\.?)\s*[\)\]\s:;#.\-]*\n?\s*([A-Z0-9][A-Z0-9\-/_.]{4,30})/i;
+
+      const genericCodePatterns = [
+        /\b([A-Z]{2,10}[0-9OILl|]{4,8}\s*[-/]\s*[0-9OILl|]{2,6})\b/,
+        /\b([A-Z]{2,8}\s*[-/]\s*\d{4,10}(?:\s*[-/]\s*\d{2,6})?)\b/,
+        /\b([A-Z]{2,8}\s*[-/]\s*\d{2,4}\s*[-/]\s*\d{2,6})\b/,
+        /\b((?:20|25|26|6[7-9])\d{2,4}\s*[-/]\s*\d{3,6})\b/
+      ];
+
+      const lm = normalized.match(labelRegex);
+      if (lm && lm[1]) {
+        const cand = normalizeVoucherCode(lm[1].split(/\s{2,}|[\u0E00-\u0E7F]/)[0]);
+        if (cand.length >= 5 && /\d/.test(cand) && !isLikelyDateOrPhone(cand)) { docNo = cand; docNoFound = true; }
+      }
+      if (!docNoFound) {
+        for (const re of docNoPatterns) {
+          const m = flat.match(re);
+          if (m && m[1]) {
+            const cand = normalizeVoucherCode(m[1]);
+            if (cand.length >= 5 && /\d/.test(cand) && !isLikelyDateOrPhone(cand)) { docNo = cand; docNoFound = true; break; }
+          }
+        }
+      }
+      if (!docNoFound) {
+        for (const re of genericCodePatterns) {
+          const m = flat.match(re);
+          if (m && m[1]) {
+            const cand = normalizeVoucherCode(m[1]);
+            if (cand.length >= 5 && /\d/.test(cand) && !isLikelyDateOrPhone(cand)) { docNo = cand; docNoFound = true; break; }
+          }
+        }
+      }
+
+      let docDate = '';
+      const dateMatch = flat.match(/\b(\d{1,2}[/-]\d{1,2}[/-](?:20|25)\d{2}|(?:20|25)\d{2}[/-]\d{1,2}[/-]\d{1,2})\b/);
+      if (dateMatch && dateMatch[1]) docDate = dateMatch[1].replace(/\//g, '-');
+
+      let customer = '';
+      const customerPatterns = [
+        /(?:รับชำระหนี้จาก|จ่ายชำระหนี้ให้|ได้รับเงินจาก|จ่ายให้)\s*([^\n]{3,75})/i,
+        /(?:ชื่อลูกหนี้|ชื่อเจ้าหนี้|ชื่อลูกค้า|ลูกค้า|ผู้ซื้อ|ผู้ขาย|ผู้มีหน้าที่หักภาษี|ผู้ถูกหักภาษี|ผู้ประกันตน|ชื่อ-สกุล|ชื่อสถานประกอบการ|Customer|Vendor|Received\s*From|Pay\s*To|Bill\s*To|Sold\s*To)\s*[\)\]\s:;#.\-]*([^\n]{3,75})/i,
+        /(บริษัท\s+[^\n,]{3,60}?\s+จำกัด(?:\s*\(มหาชน\))?)/i,
+        /(ห้างหุ้นส่วนจำกัด\s+[^\n,]{3,50})/i,
+        /(บจก\.\s*[^\n,]{3,50})/i,
+        /(หจก\.\s*[^\n,]{3,50})/i
+      ];
+      for (const re of customerPatterns) {
+        const m = normalized.match(re);
+        if (m && m[1]) {
+          const c = m[1].trim().replace(/\s{2,}/g, ' ').replace(/[:\-]+$/, '').slice(0, 65);
+          if (c.length >= 3) { customer = c; break; }
+        }
+      }
+
+      if (!docNoFound && docType === 'Social Security') {
+        const periodMatch = flat.match(/(\d{2}\/\d{4}|\d{4}-\d{2})/);
+        const period = periodMatch ? periodMatch[1].replace('/', '-') : (docDate || 'SSO');
+        docNo = customer ? `SSO-${period}-${customer.replace(/\s+/g, '-')}` : `SSO-${period}`;
+        docNoFound = true;
+      }
+
+      let totalAmount = '';
+      const amountPatterns = [
+        /(?:รวมทั้งสิ้น|จำนวนเงินรวมทั้งสิ้น|ยอดรวมทั้งสิ้น|จำนวนเงินทั้งสิ้น|ยอดเงินสุทธิ|ยอดสุทธิ|ยอดรวมสุทธิ|ยอดรวม|Grand\s*Total|Net\s*Total|Total\s*Amount)\s*(?:\([^)]*\))?[^\n\d]{0,30}(?:\d+\s*รายการ\s*(?:\([^)]*\))?\s*)?(?:THB|฿|บาท)?\s*([\d,]+\.\d{2})/i,
+        /(?:THB|฿)\s*([\d,]+\.\d{2})/i
+      ];
+      for (const re of amountPatterns) {
+        const m = flat.match(re);
+        if (m && m[1]) { totalAmount = m[1].trim(); break; }
+      }
+
+      const ext = getExt(originalName);
+      let usedFallback = false;
+      if (!docNoFound) {
+        const parts = [];
+        if (docType !== 'General Document') parts.push(docType.replace(/[\s/]+/g, ''));
+        if (docDate) parts.push(docDate);
+        if (customer) parts.push(sanitizeFilename(customer).slice(0, 30));
+        if (parts.length >= 2) {
+          docNo = parts.join('_'); docNoFound = true; ruleName += ' (smart-fallback)';
+        } else {
+          usedFallback = true;
+          const cleanOrig = originalName.replace(/\.[^.]+$/, '').replace(/[^\w\u0E00-\u0E7F-]+/g, '-');
+          docNo = cleanOrig || 'DOC-' + Date.now().toString().slice(-6);
+        }
+      }
+
+      const newName = buildNewFilename(docType, docNo, customer, originalName, ext, docDate, totalAmount);
+      return { docType, docNo, docNoFound, usedFallback, customer, totalAmount, newName, ruleName, docDate };
+    }
+
+    async function extractPdfPageText(page) {
+      const content = await page.getTextContent();
+      const rows = [];
+      let currentY = null;
+      let currentLine = [];
+      for (const it of content.items) {
+        const str = (it.str || '').trim();
+        if (!str) continue;
+        const y = it.transform ? Math.round(it.transform[5] / 5) : 0;
+        if (currentY !== null && Math.abs(y - currentY) > 1) { rows.push(currentLine.join(' ')); currentLine = []; }
+        currentY = y;
+        currentLine.push(str);
+      }
+      if (currentLine.length) rows.push(currentLine.join(' '));
+      return rows.join('\n');
+    }
+
+    async function extractFileContent(item) {
+      const file = item.file;
+      if (!file) return { text: item.extractedText || '', method: 'Demo Data', confidence: null };
+      const ext = getExt(file.name);
+
+      const officeText = ['.txt', '.csv', '.xlsx', '.docx', '.pptx'].includes(ext) ? await extractOfficeOrText(file, ext) : null;
+      if (officeText !== null) return { text: officeText, method: 'Text Parser', confidence: null };
+
+      if (ext === '.pdf' && window.pdfjsLib) {
+        const pdf = await pdfjsLib.getDocument({ data: await file.arrayBuffer() }).promise;
+        try {
+          let fullText = '';
+          const pagesToRead = Math.min(pdf.numPages, 3);
+          for (let p = 1; p <= pagesToRead; p++) fullText += (await extractPdfPageText(await pdf.getPage(p))) + '\n';
+
+          const page1 = await pdf.getPage(1);
+          const viewport = page1.getViewport({ scale: 2.2 });
+          const canvas = document.createElement('canvas');
+          canvas.width = viewport.width; canvas.height = viewport.height;
+          await page1.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
+          item.previewUrl = makeThumbnailDataUrl(canvas, 820);
+
+          const probe = parseDocumentText(fullText, file.name);
+          const needsOcr = hasGarbledText(fullText) || !probe.docNoFound || probe.ruleName.includes('smart-fallback');
+          if (!needsOcr || !window.Tesseract) {
+            canvas.width = 0; canvas.height = 0;
+            return { text: fullText, method: 'PDF Text', confidence: null };
+          }
+
+          const headerCanvas = cropCanvasRegion(canvas, 0, 0.38);
+          const ocrHeaderEng = await runOcrOnSource(headerCanvas, 'eng');
+          headerCanvas.width = 0; headerCanvas.height = 0;
+          const ocrFull = await runOcrOnSource(canvas, state.settings.ocrLang);
+          canvas.width = 0; canvas.height = 0;
+
+          let combinedText = [ocrHeaderEng.text || '', ocrFull.text || '', hasGarbledText(fullText) ? '' : fullText].filter(Boolean).join('\n');
+          let bestConf = ocrFull.confidence || ocrHeaderEng.confidence;
+
+          let probeNow = parseDocumentText(combinedText, file.name);
+          if ((!probeNow.docNoFound || probeNow.ruleName.includes('smart-fallback')) && pdf.numPages >= 2) {
+            const maxExtra = Math.min(pdf.numPages, 3);
+            for (let p = 2; p <= maxExtra; p++) {
+              const pg = await pdf.getPage(p);
+              const vp = pg.getViewport({ scale: 2.0 });
+              const c = document.createElement('canvas');
+              c.width = vp.width; c.height = vp.height;
+              await pg.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+              const hStrip = cropCanvasRegion(c, 0, 0.42);
+              c.width = 0; c.height = 0;
+              const ocrP = await runOcrOnSource(hStrip, 'eng');
+              hStrip.width = 0; hStrip.height = 0;
+              combinedText = (ocrP.text || '') + '\n' + combinedText;
+              probeNow = parseDocumentText(combinedText, file.name);
+              if (probeNow.docNoFound && !probeNow.ruleName.includes('smart-fallback')) {
+                if (ocrP.confidence) bestConf = ocrP.confidence;
+                break;
+              }
+            }
+          }
+          return { text: combinedText.trim(), method: 'OCR', confidence: bestConf };
+        } finally {
+          try { await pdf.destroy(); } catch (e) { /* ignore */ }
+        }
+      }
+
+      if (['.jpg', '.jpeg', '.png'].includes(ext)) {
+        const dataUrl = await blobToDataUrl(file);
+        item.previewUrl = dataUrl;
+        if (!window.Tesseract) return { text: '', method: 'Image', confidence: null };
+        try {
+          const bmp = await createImageBitmap(file);
+          const scale = bmp.width < 1400 ? Math.min(2, 1600 / Math.max(1, bmp.width)) : 1;
+          const c = document.createElement('canvas');
+          c.width = Math.round(bmp.width * scale); c.height = Math.round(bmp.height * scale);
+          c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+          const hStrip = cropCanvasRegion(c, 0, 0.40);
+          const ocrEng = await runOcrOnSource(hStrip, 'eng');
+          hStrip.width = 0; hStrip.height = 0;
+          const ocrMain = await runOcrOnSource(c, state.settings.ocrLang);
+          c.width = 0; c.height = 0;
+          return { text: ((ocrEng.text || '') + '\n' + (ocrMain.text || '')).trim(), method: 'OCR', confidence: ocrMain.confidence || ocrEng.confidence };
+        } catch (e) {
+          const ocrRes = await runOcrOnSource(dataUrl, state.settings.ocrLang);
+          return { text: (ocrRes.text || '').trim(), method: 'OCR', confidence: ocrRes.confidence };
+        }
+      }
+
+      throw new Error('ไม่รองรับนามสกุลไฟล์นี้');
+    }
+
+    async function processWithLocal(item) {
+      const res = await extractFileContent(item);
+      const parsed = parseDocumentText(res.text, item.originalName);
+      const conf = res.confidence ? Math.round(Number(res.confidence)) : null;
+      const confText = res.confidence ? `${res.method} ${res.confidence}%` : res.method;
+      const needsReview = parsed.usedFallback || parsed.ruleName.includes('smart-fallback') || (conf !== null && conf < 70);
+      return {
+        docType: parsed.docType, docNo: parsed.docNo, docDate: parsed.docDate,
+        customer: parsed.customer, totalAmount: parsed.totalAmount,
+        confidence: conf, needsReview, engineUsed: 'ocr',
+        extractedText: res.text,
+        newName: parsed.newName,
+        notes: parsed.usedFallback
+          ? `ไม่พบเลขเอกสาร (${confText}) — ใช้ชื่อเดิม (กดดูเอกสารเพื่อตรวจข้อความ)`
+          : `${parsed.ruleName} | ${confText}`
+      };
+    }
+
+    async function processOneItem(item, engine) {
+      if (engine === 'local') return processWithLocal(item);
+      try {
+        return await processWithAI(item);
+      } catch (err) {
+        if (engine === 'auto') {
+          const r = await processWithLocal(item);
+          r.notes = `AI ไม่สำเร็จ (${friendlyAiError(err)}) → ใช้ OCR ออฟไลน์แทน | ` + r.notes;
+          r.needsReview = true;
+          return r;
+        }
+        const e = new Error(friendlyAiError(err));
+        throw e;
+      }
+    }
+
+    // ================================================================
+    //  Main actions
+    // ================================================================
+    function addFiles(fileList) {
+      const files = Array.from(fileList || []);
+      if (!files.length) return;
+      if (state.items.length > 0 && state.items.every((it) => it.isDemo)) state.items = [];
+
+      let added = 0;
+      for (const file of files) {
+        const ext = getExt(file.name);
+        if (!ALLOWED_EXT.includes(ext)) {
+          showToast(`ข้ามไฟล์ ${file.name} (ไม่รองรับนามสกุล ${ext || '-'})`, 'warn');
+          continue;
+        }
+        state.items.push({
+          id: uid(), file, blob: file,
+          originalName: file.name, size: file.size, compressedSize: null,
+          status: 'pending', docType: '-', docNo: '-', docDate: '',
+          newName: file.name, customer: '', totalAmount: '',
+          confidence: null, needsReview: false, engineUsed: '',
+          notes: `รอประมวลผล (${formatBytes(file.size)})`,
+          extractedText: '', previewUrl: null, isDemo: false
+        });
+        added++;
+      }
+
+      if (added > 0) {
+        fileChooseLabel.innerHTML = `เลือกแล้ว <b>${state.items.length}</b> ไฟล์ — พร้อมเปลี่ยนชื่อ`;
+        showToast(`เพิ่มไฟล์เรียบร้อย ${added} ไฟล์`);
+        downloadReadyBar.style.display = 'none';
+        renderAll();
+      }
+    }
+
+    function dedupeNames() {
+      const used = new Set();
+      for (const it of state.items) {
+        if (it.status !== 'success') { used.add(String(it.newName || '').toLowerCase()); continue; }
+        let cand = it.newName;
+        const ext = getExt(cand);
+        const stem = cand.slice(0, cand.length - ext.length);
+        let n = 1;
+        while (used.has(cand.toLowerCase())) { cand = `${stem}_${n}${ext}`; n++; }
+        used.add(cand.toLowerCase());
+        it.newName = cand;
+      }
+    }
+
+    async function processAllFiles() {
+      if (state.isProcessing) return;
+      if (!state.items.length) { showToast('กรุณาแนบไฟล์ก่อนกดเปลี่ยนชื่อไฟล์', 'warn'); return; }
+
+      let engine = state.settings.engine;
+      const hasKey = !!(state.settings.apiKey || '').trim();
+      if (engine !== 'local' && !hasKey) {
+        if (engine === 'ai') {
+          showToast('กรุณาใส่ Gemini API Key ก่อน หรือสลับไปโหมด OCR ออฟไลน์', 'warn');
+          openSettings(true);
+          return;
+        }
+        engine = 'local';
+        showToast('ยังไม่ได้เชื่อมต่อ AI — ใช้ OCR ออฟไลน์แทน', 'warn');
+      }
+      if (engine !== 'local' && !navigator.onLine) {
+        if (engine === 'ai') { showToast('ไม่มีอินเทอร์เน็ต — สลับไปโหมด OCR ออฟไลน์เพื่อทำงานต่อ', 'err'); return; }
+        engine = 'local';
+        showToast('ออฟไลน์อยู่ — ใช้ OCR ในเครื่องแทน', 'warn');
+      }
+
+      state.isProcessing = true;
+      setButtonsDisabled(true);
+      updateSteps(2);
+      downloadReadyBar.style.display = 'none';
+      progressSubLabel.textContent = engine === 'local' ? 'OCR กำลังอ่าน...' : 'AI กำลังอ่าน...';
+      processBtn.innerHTML = '<span class="spinner"></span><span>กำลังประมวลผล...</span>';
+
+      const total = state.items.length;
+      let done = 0;
+      let active = 0;
+      state.items.forEach((it) => { it.status = 'pending'; });
+      updateProgressUI(0, total);
+      renderTable();
+
+      const limit = engine === 'local' ? 1 : Math.max(1, Math.min(6, Number(state.settings.aiConcurrency) || 3));
+
+      await runPool(state.items.slice(), limit, async (item) => {
+        active++;
+        item.status = 'processing';
+        progressStatusText.textContent = `กำลังอ่าน ${Math.min(done + active, total)}/${total}: ${item.originalName}`;
+        renderTable();
+        try {
+          const r = await processOneItem(item, engine);
+          Object.assign(item, r);
+          item.status = 'success';
+        } catch (err) {
+          item.status = 'error';
+          item.needsReview = false;
+          item.notes = 'ผิดพลาด: ' + ((err && err.message) || 'ไม่สามารถอ่านไฟล์ได้');
+        }
+        active--;
+        done++;
+        updateProgressUI(done, total);
+        renderTable();
+      });
+
+      dedupeNames();
+      state.isProcessing = false;
+      setButtonsDisabled(false);
+      processBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 2l2.2 6.6L21 11l-6.8 2.4L12 20l-2.2-6.6L3 11l6.8-2.4z"/></svg><span>เปลี่ยนชื่อไฟล์</span>';
+
+      const renamed = state.items.filter((it) => it.status === 'success' && it.newName.toLowerCase() !== it.originalName.toLowerCase()).length;
+      const review = state.items.filter((it) => it.status === 'success' && it.needsReview).length;
+      const errors = state.items.filter((it) => it.status === 'error').length;
+      updateProgressUI();
+      renderTable();
+      progressStatusText.textContent = `เสร็จแล้ว — เปลี่ยนชื่อ ${renamed}/${total} ไฟล์` + (review ? ` · ควรตรวจ ${review}` : '') + (errors ? ` · ผิดพลาด ${errors}` : '');
+      showToast(`ประมวลผลครบ ${total} ไฟล์ (เปลี่ยนชื่อใหม่ ${renamed} ไฟล์)`, errors ? 'warn' : 'info');
+    }
+
+    async function compressFiles() {
+      if (state.isProcessing) return;
+      if (!state.items.length) { showToast('ยังไม่มีไฟล์ให้ลดขนาด', 'warn'); return; }
+
+      state.isProcessing = true;
+      setButtonsDisabled(true);
+      const quality = Number(state.settings.compressQuality) || 0.78;
+      let compressedCount = 0;
+      let savedBytes = 0;
+      progressStatusText.textContent = 'กำลังลดขนาดไฟล์รูปภาพและ PDF...';
+
+      for (const item of state.items) {
+        try {
+          const ext = getExt(item.originalName);
+          if (item.isDemo) {
+            const simulated = Math.round(item.size * 0.62);
+            savedBytes += (item.size - simulated);
+            item.compressedSize = simulated;
+            item.notes = item.notes.replace(/\s*\|\s*บีบอัดแล้ว.*$/, '') + ` | บีบอัดแล้ว (${formatBytes(item.size)} → ${formatBytes(simulated)})`;
+            compressedCount++;
+            continue;
+          }
+          if (['.jpg', '.jpeg', '.png'].includes(ext) && item.file) {
+            const bitmap = await createImageBitmap(item.file);
+            const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
+            const canvas = document.createElement('canvas');
+            canvas.width = Math.round(bitmap.width * scale);
+            canvas.height = Math.round(bitmap.height * scale);
+            canvas.getContext('2d').drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+            const newBlob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', quality));
+            if (newBlob && newBlob.size < item.size) {
+              savedBytes += (item.size - newBlob.size);
+              item.blob = newBlob;
+              item.compressedSize = newBlob.size;
+              item.notes += ` | บีบอัดแล้ว (${formatBytes(item.size)} → ${formatBytes(newBlob.size)})`;
+              compressedCount++;
+            }
+          } else if (ext === '.pdf' && item.file && window.pdfjsLib && window.PDFLib) {
+            const pdf = await pdfjsLib.getDocument({ data: await item.file.arrayBuffer() }).promise;
+            const newPdf = await PDFLib.PDFDocument.create();
+            for (let p = 1; p <= pdf.numPages; p++) {
+              const page = await pdf.getPage(p);
+              const vp = page.getViewport({ scale: 1.25 });
+              const canvas = document.createElement('canvas');
+              canvas.width = vp.width; canvas.height = vp.height;
+              await page.render({ canvasContext: canvas.getContext('2d'), viewport: vp }).promise;
+              const jpgBytes = await fetch(canvas.toDataURL('image/jpeg', quality)).then((r) => r.arrayBuffer());
+              const jpgImage = await newPdf.embedJpg(jpgBytes);
+              const newPage = newPdf.addPage([vp.width, vp.height]);
+              newPage.drawImage(jpgImage, { x: 0, y: 0, width: vp.width, height: vp.height });
+            }
+            try { await pdf.destroy(); } catch (e) { /* ignore */ }
+            const newBlob = new Blob([await newPdf.save()], { type: 'application/pdf' });
+            if (newBlob.size < item.size) {
+              savedBytes += (item.size - newBlob.size);
+              item.blob = newBlob;
+              item.compressedSize = newBlob.size;
+              item.notes += ` | บีบอัดแล้ว (${formatBytes(item.size)} → ${formatBytes(newBlob.size)})`;
+              compressedCount++;
+            }
+          }
+        } catch (err) { /* skip files that cannot be compressed */ }
+      }
+
+      state.isProcessing = false;
+      setButtonsDisabled(false);
+      progressStatusText.textContent = compressedCount > 0
+        ? `ลดขนาดไฟล์สำเร็จ ${compressedCount} ไฟล์ (ประหยัด ${formatBytes(savedBytes)})`
+        : 'ไม่มีไฟล์ที่ลดขนาดเพิ่มได้ (ไฟล์มีขนาดเล็กอยู่แล้ว)';
+      renderTable();
+      showToast(progressStatusText.textContent);
+    }
+
+    async function pickSaveFolder() {
+      if (typeof window.showDirectoryPicker === 'function') {
+        try {
+          state.saveDirHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
+          destNoteText.textContent = `ปลายทาง: บันทึกลงโฟลเดอร์ "${state.saveDirHandle.name}" โดยตรง`;
+          showToast(`เลือกโฟลเดอร์ "${state.saveDirHandle.name}" สำเร็จ`);
+          return;
+        } catch (err) {
+          if (err && err.name === 'AbortError') return;
+        }
+      }
+      destNoteText.textContent = 'ปลายทาง: เบราว์เซอร์ไม่รองรับการเลือกโฟลเดอร์ — ใช้การดาวน์โหลด ZIP แทน';
+      showToast('โหมดนี้ใช้การดาวน์โหลด ZIP แทนการเลือกโฟลเดอร์โดยตรง', 'warn');
+    }
+
+    let lastZipObjectUrl = null;
+
+    function triggerDownload(blob, filename) {
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = filename; a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => a.remove(), 200);
+      setTimeout(() => { try { URL.revokeObjectURL(url); } catch (e) { /* ignore */ } }, 60000);
+      return url;
+    }
+
+    async function getItemBlob(it) {
+      if (it.blob instanceof Blob) return it.blob;
+      if (it.file instanceof Blob) return it.file;
+      return new Blob([it.extractedText || ''], { type: 'text/plain;charset=utf-8' });
+    }
+
+    async function downloadSingleFile(itemId) {
+      const it = state.items.find((x) => x.id === itemId);
+      if (!it) return;
+      try {
+        const safeName = sanitizeFilename(it.newName || it.originalName);
+        triggerDownload(await getItemBlob(it), safeName);
+        showToast(`กำลังดาวน์โหลด: ${safeName}`);
+      } catch (err) {
+        showToast('ไม่สามารถดาวน์โหลดไฟล์นี้ได้: ' + ((err && err.message) || 'เกิดข้อผิดพลาด'), 'err');
+      }
+    }
+
+    function statusLabel(it) {
+      if (it.status === 'success') return it.needsReview ? 'ควรตรวจ' : 'สำเร็จ';
+      if (it.status === 'error') return 'ผิดพลาด';
+      if (it.status === 'processing') return 'กำลังอ่าน';
+      return 'รอประมวลผล';
+    }
+
+    async function reprocessSingleFile(itemId) {
+      if (state.isProcessing) return;
+      const item = state.items.find((x) => x.id === itemId);
+      if (!item) return;
+
+      let engine = state.settings.engine;
+      const hasKey = !!(state.settings.apiKey || '').trim();
+      if (engine !== 'local' && !hasKey) {
+        if (engine === 'ai') {
+          showToast('กรุณาใส่ Gemini API Key ก่อน หรือสลับไปโหมด OCR ออฟไลน์', 'warn');
+          openSettings(true);
+          return;
+        }
+        engine = 'local';
+      }
+
+      state.isProcessing = true;
+      setButtonsDisabled(true);
+      item.status = 'processing';
+      progressStatusText.textContent = `กำลังอ่านใหม่: ${item.originalName}`;
+      renderTable();
+
+      try {
+        const r = await processOneItem(item, engine);
+        Object.assign(item, r);
+        item.status = 'success';
+        dedupeNames();
+        showToast(`อ่านไฟล์ใหม่สำเร็จ: ${item.newName}`);
+      } catch (err) {
+        item.status = 'error';
+        item.needsReview = false;
+        item.notes = 'ผิดพลาด: ' + ((err && err.message) || 'ไม่สามารถอ่านไฟล์ได้');
+        showToast(item.notes, 'err');
+      } finally {
+        state.isProcessing = false;
+        setButtonsDisabled(false);
+        renderAll();
+      }
+    }
+
+    function downloadXlsx() {
+      if (!state.items.length) { showToast('ไม่มีรายการไฟล์สำหรับส่งออก Excel', 'warn'); return; }
+      if (!window.XLSX) { showToast('ไม่พบไลบรารี SheetJS — ใช้รายงาน TXT หรือ JSON แทน', 'warn'); return; }
+      const rows = state.items.map((it, idx) => ({
+        'ลำดับ': idx + 1,
+        'ไฟล์ต้นฉบับ': it.originalName,
+        'ชื่อไฟล์ใหม่': it.newName,
+        'สถานะ': statusLabel(it),
+        'ประเภทเอกสาร': it.docType,
+        'เลขที่เอกสาร': it.docNo,
+        'วันที่เอกสาร': it.docDate || '',
+        'ลูกค้า / คู่ค้า': it.customer || '',
+        'ยอดรวม': it.totalAmount || '',
+        'ความมั่นใจ (%)': it.confidence != null ? it.confidence : '',
+        'วิธีอ่าน': it.engineUsed === 'ai' ? 'Gemini AI' : it.engineUsed === 'ocr' ? 'OCR' : 'Demo',
+        'หมายเหตุ': it.notes
+      }));
+      const ws = XLSX.utils.json_to_sheet(rows);
+      ws['!cols'] = [
+        { wch: 6 }, { wch: 26 }, { wch: 32 }, { wch: 12 }, { wch: 18 }, { wch: 22 },
+        { wch: 13 }, { wch: 30 }, { wch: 14 }, { wch: 13 }, { wch: 12 }, { wch: 42 }
+      ];
+      const wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, 'Renamed Documents');
+      const out = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+      const stamp = new Date().toISOString().slice(0, 10);
+      triggerDownload(new Blob([out], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }), `document-rename-report-${stamp}.xlsx`);
+      showToast('ดาวน์โหลดรายงาน Excel (.xlsx) เรียบร้อย');
+    }
+
+    function downloadTxt() {
+      if (!state.items.length) { showToast('ไม่มีรายการไฟล์สำหรับส่งออก TXT', 'warn'); return; }
+      const header = ['ไฟล์เดิม', 'สถานะ', 'ประเภท', 'เลขเอกสาร', 'วันที่', 'ชื่อไฟล์ใหม่', 'ลูกค้า', 'ยอดรวม', 'ความมั่นใจ', 'หมายเหตุ'].join('\t');
+      const rows = state.items.map((it) => [
+        it.originalName, statusLabel(it), it.docType, it.docNo, it.docDate || '-', it.newName,
+        it.customer || '-', it.totalAmount || '-', it.confidence != null ? it.confidence + '%' : '-', it.notes
+      ].join('\t'));
+      triggerDownload(new Blob(['\uFEFF' + [header, ...rows].join('\n')], { type: 'text/plain;charset=utf-8' }), 'document-rename-report.txt');
+      showToast('ดาวน์โหลดไฟล์ TXT เรียบร้อย');
+    }
+
+    function downloadJson() {
+      if (!state.items.length) { showToast('ไม่มีรายการไฟล์สำหรับส่งออก JSON', 'warn'); return; }
+      const files = state.items.map((it) => ({
+        originalName: it.originalName, newName: it.newName, status: it.status, needsReview: !!it.needsReview,
+        engine: it.engineUsed || null, docType: it.docType, docNo: it.docNo, docDate: it.docDate || null,
+        customer: it.customer, totalAmount: it.totalAmount, confidence: it.confidence,
+        size: it.size, compressedSize: it.compressedSize, notes: it.notes
+      }));
+      const content = JSON.stringify({ generatedAt: new Date().toISOString(), count: files.length, aiModel: state.settings.aiModel, files }, null, 2);
+      triggerDownload(new Blob([content], { type: 'application/json;charset=utf-8' }), 'document-rename-report.json');
+      showToast('ดาวน์โหลดไฟล์ JSON เรียบร้อย');
+    }
+
+    async function downloadZip() {
+      if (!state.items.length) { showToast('ไม่มีรายการไฟล์สำหรับดาวน์โหลด ZIP', 'warn'); return; }
+
+      if (state.saveDirHandle) {
+        try {
+          for (const it of state.items) {
+            const safeName = sanitizeFilename(it.newName || it.originalName);
+            const handle = await state.saveDirHandle.getFileHandle(safeName, { create: true });
+            const writable = await handle.createWritable();
+            await writable.write(await getItemBlob(it));
+            await writable.close();
+          }
+          updateSteps(3, true);
+          showToast(`บันทึกไฟล์ชื่อใหม่ ${state.items.length} ไฟล์ลงโฟลเดอร์ "${state.saveDirHandle.name}" เรียบร้อย`);
+          return;
+        } catch (err) {
+          showToast('ไม่สามารถเขียนลงโฟลเดอร์ได้ — กำลังสร้างไฟล์ ZIP แทน', 'warn');
+        }
+      }
+
+      if (!window.JSZip) { showToast('ไม่พบไลบรารี JSZip (เช็กอินเทอร์เน็ต หรือดาวน์โหลดทีละไฟล์ในตาราง)', 'err'); return; }
+
+      const origHtml = downloadZipBtn.innerHTML;
+      downloadZipBtn.disabled = true;
+      downloadZipBtn.innerHTML = '<span class="spinner" style="border-color:rgba(3,21,27,.3);border-top-color:#03151b"></span><span>กำลังสร้าง ZIP...</span>';
+
+      try {
+        const zip = new JSZip();
+        const used = new Set();
+        for (let i = 0; i < state.items.length; i++) {
+          const it = state.items[i];
+          let name = sanitizeFilename(it.newName || it.originalName) || `document_${i + 1}.pdf`;
+          if (used.has(name.toLowerCase())) {
+            const ext = getExt(name);
+            const stem = name.slice(0, name.length - ext.length);
+            let n = 1;
+            while (used.has(`${stem}_${n}${ext}`.toLowerCase())) n++;
+            name = `${stem}_${n}${ext}`;
+          }
+          used.add(name.toLowerCase());
+          const blob = await getItemBlob(it);
+          zip.file(name, new Uint8Array(await blob.arrayBuffer()), { binary: true });
+        }
+
+        const zipBlob = await zip.generateAsync({ type: 'blob', compression: 'STORE', mimeType: 'application/zip' });
+        const zipFilename = `renamed-documents-${new Date().toISOString().slice(0, 10)}.zip`;
+
+        if (lastZipObjectUrl) { try { URL.revokeObjectURL(lastZipObjectUrl); } catch (e) { /* ignore */ } }
+        lastZipObjectUrl = URL.createObjectURL(zipBlob);
+
+        downloadReadyText.textContent = `✓ สร้าง ${zipFilename} (${formatBytes(zipBlob.size)}, ${state.items.length} ไฟล์) แล้ว — หากไม่เริ่มดาวน์โหลดอัตโนมัติให้คลิกปุ่มขวา`;
+        downloadReadyLink.href = lastZipObjectUrl;
+        downloadReadyLink.download = zipFilename;
+        downloadReadyBar.style.display = 'flex';
+
+        const a = document.createElement('a');
+        a.href = lastZipObjectUrl; a.download = zipFilename; a.style.display = 'none';
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(() => a.remove(), 200);
+
+        updateSteps(3, true);
+        showToast(`สร้างและดาวน์โหลด ${zipFilename} (${state.items.length} ไฟล์) เรียบร้อย`);
+      } catch (err) {
+        showToast('สร้างไฟล์ ZIP ไม่สำเร็จ: ' + ((err && err.message) || 'ลองดาวน์โหลดทีละไฟล์'), 'err');
+      } finally {
+        downloadZipBtn.disabled = false;
+        downloadZipBtn.innerHTML = origHtml;
+      }
+    }
+
+    // ================================================================
+    //  Preview
+    // ================================================================
+    function openPreview(itemId) {
+      const item = state.items.find((x) => x.id === itemId);
+      if (!item) return;
+
+      previewModalTitle.textContent = `พรีวิว: ${item.originalName}`;
+      previewStage.innerHTML = '';
+      if (item.previewUrl) {
+        const img = document.createElement('img');
+        img.src = item.previewUrl;
+        img.alt = item.originalName;
+        previewStage.appendChild(img);
+      } else {
+        const pre = document.createElement('pre');
+        pre.className = 'pre-box';
+        pre.textContent = item.extractedText || 'ยังไม่ได้ประมวลผลเอกสาร (กด “เปลี่ยนชื่อไฟล์” เพื่ออ่านข้อมูล)';
+        previewStage.appendChild(pre);
+      }
+
+      const engineTag = item.engineUsed === 'ai' ? '<span class="engine-tag tag-ai">GEMINI AI</span>'
+        : item.engineUsed === 'ocr' ? '<span class="engine-tag tag-ocr">OCR</span>'
+        : item.engineUsed === 'demo' ? '<span class="engine-tag tag-demo">DEMO</span>' : '-';
+
+      previewMeta.innerHTML = `
+        <div class="meta-item">
+          <div class="meta-key">ชื่อไฟล์ใหม่</div>
+          <div class="meta-val mono" style="color:var(--mint)">${escapeHtml(item.newName)}</div>
+        </div>
+        <div class="meta-two">
+          <div class="meta-item"><div class="meta-key">ประเภทเอกสาร</div><div class="meta-val">${escapeHtml(item.docType)}</div></div>
+          <div class="meta-item"><div class="meta-key">เลขเอกสาร</div><div class="meta-val mono docno">${escapeHtml(item.docNo)}</div></div>
+          <div class="meta-item"><div class="meta-key">วันที่เอกสาร</div><div class="meta-val">${escapeHtml(item.docDate || '-')}</div></div>
+          <div class="meta-item"><div class="meta-key">ยอดรวม</div><div class="meta-val amount">${escapeHtml(item.totalAmount ? item.totalAmount + ' บาท' : '-')}</div></div>
+        </div>
+        <div class="meta-item"><div class="meta-key">ลูกค้า / คู่ค้า</div><div class="meta-val">${escapeHtml(item.customer || '-')}</div></div>
+        <div class="meta-two">
+          <div class="meta-item"><div class="meta-key">อ่านด้วย</div><div class="meta-val">${engineTag}</div></div>
+          <div class="meta-item"><div class="meta-key">ความมั่นใจ</div><div class="meta-val">${item.confidence != null ? item.confidence + '%' : '-'}</div></div>
+        </div>
+        <div class="meta-item">
+          <div class="meta-key">ข้อความที่อ่านได้</div>
+          <pre class="pre-box" style="max-height:180px; overflow:auto; margin-top:6px;">${escapeHtml(item.extractedText || '-')}</pre>
+        </div>
+      `;
+      previewModal.classList.add('open');
+    }
+
+    // ================================================================
+    //  Rendering
+    // ================================================================
+    function setButtonsDisabled(disabled) {
+      [processBtn, compressTopBtn, compressTableBtn, clearBtn, loadDemoBtn].forEach((b) => { b.disabled = disabled; });
+    }
+
+    function updateSteps(activeStep, finished = false) {
+      const cards = [$('stepCard1'), $('stepCard2'), $('stepCard3')];
+      const lines = [$('stepLine1'), $('stepLine2')];
+      cards.forEach((c, i) => {
+        const n = i + 1;
+        c.classList.toggle('is-active', n === activeStep && !(finished && n === 3));
+        c.classList.toggle('is-done', n < activeStep || (finished && n === 3));
+      });
+      lines.forEach((l, i) => l.classList.toggle('is-done', i + 1 < activeStep));
+    }
+
+    function counts() {
+      const c = { all: state.items.length, success: 0, review: 0, pending: 0, error: 0 };
+      for (const it of state.items) {
+        if (it.status === 'success') { if (it.needsReview) c.review++; else c.success++; }
+        else if (it.status === 'error') c.error++;
+        else c.pending++;
+      }
+      return c;
+    }
+
+    function updateProgressUI(processedOverride = null, totalOverride = null) {
+      const total = totalOverride !== null ? totalOverride : state.items.length;
+      const c = counts();
+      const done = processedOverride !== null ? processedOverride : (c.success + c.review + c.error);
+      const pct = total > 0 ? Math.round((done / total) * 100) : 0;
+
+      kpiTotal.textContent = String(total);
+      kpiSuccess.textContent = String(c.success);
+      kpiReview.textContent = String(c.review);
+      kpiError.textContent = String(c.error);
+      progressPercent.textContent = `${pct}%`;
+      donutCircle.style.strokeDashoffset = String(CIRCUMFERENCE * (1 - pct / 100));
+
+      if (state.aiStats.calls > 0) {
+        aiStatsText.textContent = `Gemini: ${state.aiStats.calls} ครั้ง · ${formatNumber(state.aiStats.tokens)} tokens · เฉลี่ย ${(state.aiStats.ms / state.aiStats.calls / 1000).toFixed(1)}s/ไฟล์`;
+      } else {
+        aiStatsText.textContent = '';
+      }
+
+      if (state.isProcessing) return;
+      if (total === 0) {
+        progressSubLabel.textContent = 'พร้อมทำงาน';
+        progressStatusText.textContent = 'แนบไฟล์แล้วกด “เปลี่ยนชื่อไฟล์” เพื่อเริ่มประมวลผล';
+        updateSteps(1);
+      } else if (done === total) {
+        progressSubLabel.textContent = 'เสร็จแล้ว';
+        progressStatusText.textContent = c.review
+          ? `เสร็จแล้ว — มี ${c.review} ไฟล์ที่ควรตรวจชื่อก่อนดาวน์โหลด`
+          : 'เปลี่ยนชื่อไฟล์เสร็จ — ตรวจชื่อแล้วกดดาวน์โหลด';
+        updateSteps(3);
+      } else {
+        progressSubLabel.textContent = 'รอประมวลผล';
+        progressStatusText.textContent = `พร้อมประมวลผล ${total} ไฟล์ — กด “เปลี่ยนชื่อไฟล์”`;
+        updateSteps(1);
+      }
+    }
+
+    function renderTable() {
+      const c = counts();
+      tableCount.textContent = String(c.all);
+      filterChips.querySelectorAll('[data-count]').forEach((el) => { el.textContent = String(c[el.dataset.count] ?? 0); });
+
+      const q = state.search.trim().toLowerCase();
+      const filtered = state.items.filter((it) => {
+        if (state.filter === 'success' && !(it.status === 'success' && !it.needsReview)) return false;
+        if (state.filter === 'review' && !(it.status === 'success' && it.needsReview)) return false;
+        if (state.filter === 'error' && it.status !== 'error') return false;
+        if (state.filter === 'pending' && !(it.status === 'pending' || it.status === 'processing')) return false;
+        if (!q) return true;
+        return [it.originalName, it.newName, it.docNo, it.docType, it.customer || ''].some((v) => String(v).toLowerCase().includes(q));
+      });
+
+      if (!filtered.length) {
+        fileTableBody.innerHTML = `
+          <tr><td colspan="9" class="empty">
+            ${ICONS.inbox}
+            ${state.items.length === 0
+              ? '<b>ยังไม่มีไฟล์ในรายการ</b>ลากไฟล์มาวางด้านบน หรือกด “โหลดตัวอย่างเอกสาร” เพื่อทดลองใช้งาน'
+              : '<b>ไม่พบรายการ</b>ไม่มีไฟล์ที่ตรงกับคำค้นหาหรือตัวกรอง'}
+          </td></tr>`;
+        return;
+      }
+
+      fileTableBody.innerHTML = filtered.map((it) => {
+        const [kindLabel, kindClass] = fileKind(it.originalName);
+        let badge;
+        if (it.status === 'success' && it.needsReview) badge = '<span class="badge b-review"><span class="dot"></span>ควรตรวจ</span>';
+        else if (it.status === 'success') badge = '<span class="badge b-success"><span class="dot"></span>สำเร็จ</span>';
+        else if (it.status === 'error') badge = '<span class="badge b-error"><span class="dot"></span>ผิดพลาด</span>';
+        else if (it.status === 'processing') badge = '<span class="badge b-processing"><span class="mini-spin"></span>กำลังอ่าน</span>';
+        else badge = '<span class="badge b-pending"><span class="dot"></span>รอประมวลผล</span>';
+
+        const rowClass = it.status === 'processing' ? 'row-processing'
+          : it.status === 'error' ? 'row-error'
+          : (it.status === 'success' && it.needsReview) ? 'row-review' : '';
+
+        const tag = it.engineUsed === 'ai' ? '<span class="engine-tag tag-ai">AI</span>'
+          : it.engineUsed === 'ocr' ? '<span class="engine-tag tag-ocr">OCR</span>'
+          : it.engineUsed === 'demo' ? '<span class="engine-tag tag-demo">DEMO</span>' : '';
+
+        const sizeText = it.compressedSize ? `${formatBytes(it.size)} → ${formatBytes(it.compressedSize)}` : formatBytes(it.size);
+        const id = escapeHtml(it.id);
+
+        return `
+          <tr class="${rowClass}">
+            <td>
+              <div class="file-cell">
+                <span class="kind ${kindClass}">${kindLabel}</span>
+                <div class="file-meta">
+                  <div class="file-name" title="${escapeHtml(it.originalName)}">${escapeHtml(it.originalName)}</div>
+                  <div class="file-size">${sizeText}</div>
+                </div>
+              </div>
+            </td>
+            <td>${badge}</td>
+            <td>${escapeHtml(it.docType)}</td>
+            <td class="mono docno">${escapeHtml(it.docNo)}</td>
+            <td><input type="text" class="rename-input" data-id="${id}" value="${escapeHtml(it.newName)}" aria-label="ชื่อไฟล์ใหม่สำหรับ ${escapeHtml(it.originalName)}" /></td>
+            <td class="cust-cell">${escapeHtml(it.customer || '')}</td>
+            <td class="amount">${escapeHtml(it.totalAmount || '')}</td>
+            <td class="notes-cell">${tag}${escapeHtml(it.notes)}</td>
+            <td>
+              <div class="row-actions">
+                <button type="button" class="row-btn preview-btn" data-id="${id}" title="ดูเอกสาร">${ICONS.eye}</button>
+                <button type="button" class="row-btn re reprocess-btn" data-id="${id}" title="อ่านไฟล์นี้ใหม่" ${state.isProcessing ? 'disabled' : ''}>${ICONS.refresh}</button>
+                <button type="button" class="row-btn dl single-dl-btn" data-id="${id}" title="ดาวน์โหลดไฟล์นี้ด้วยชื่อใหม่">${ICONS.download}</button>
+                <button type="button" class="row-btn rm remove-btn" data-id="${id}" title="ลบออกจากรายการ" ${state.isProcessing ? 'disabled' : ''}>${ICONS.x}</button>
+              </div>
+            </td>
+          </tr>`;
+      }).join('');
+    }
+
+    function renderAll() {
+      updateProgressUI();
+      renderTable();
+    }
+
+    function updateEngineUI() {
+      engineSeg.querySelectorAll('.seg-btn').forEach((b) => {
+        const on = b.dataset.engine === state.settings.engine;
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-checked', on ? 'true' : 'false');
+      });
+      updateAiPill();
+    }
+
+    function updateAiPill() {
+      const hasKey = !!(state.settings.apiKey || '').trim();
+      const model = state.settings.aiModel.replace(/^gemini-/, '');
+      let cls = 'warn';
+      let text = 'AI: ยังไม่เชื่อมต่อ';
+      if (state.settings.engine === 'local') {
+        cls = 'info'; text = 'โหมด: OCR ออฟไลน์';
+      } else if (!hasKey) {
+        cls = 'warn'; text = 'AI: ยังไม่เชื่อมต่อ — คลิกเพื่อตั้งค่า';
+      } else if (state.aiConn === 'error') {
+        cls = 'err'; text = 'AI: เชื่อมต่อไม่สำเร็จ';
+      } else if (state.aiConn === 'ok') {
+        cls = 'ok'; text = `AI: เชื่อมต่อแล้ว · ${model}`;
+      } else {
+        cls = 'ok'; text = `AI: พร้อมใช้งาน · ${model}`;
+      }
+      aiPill.className = 'pill ' + cls;
+      aiPillText.textContent = text;
+      const showBanner = !state.bannerDismissed && !hasKey && state.settings.engine !== 'local';
+      aiSetupBanner.classList.toggle('show', showBanner);
+    }
+
+    function updateNetwork() {
+      const on = navigator.onLine;
+      netPill.className = 'pill ' + (on ? 'ok' : 'err');
+      netText.textContent = on ? 'ออนไลน์' : 'ออฟไลน์';
+    }
+
+    // ================================================================
+    //  Settings drawer
+    // ================================================================
+    function updatePatternPreview() {
+      const p = namingPatternSelect.value;
+      customTemplateField.style.display = p === 'custom' ? 'block' : 'none';
+      const sample = buildNewFilename(
+        'Receipt Voucher',
+        'REAESHO261028-0003',
+        'บจก.เอสคอร์ โซลูชั่น',
+        '26112026164453.pdf',
+        '.pdf',
+        '2026-10-28',
+        '45,800.00',
+        p,
+        customTemplateInput.value.trim() || '{date}_{docNo}_{customer}'
+      );
+      patternPreviewBox.textContent = 'ตัวอย่าง: ' + sample;
+    }
+
+    function syncSettingsForm() {
+      apiKeyInput.value = state.settings.apiKey || '';
+      apiKeyInput.type = 'password';
+      toggleKeyBtn.textContent = 'แสดง';
+      rememberKeyChk.checked = !!state.settings.rememberKey;
+      aiModelSelect.value = state.settings.aiModel;
+      aiConcurrencySelect.value = String(state.settings.aiConcurrency);
+      namingPatternSelect.value = state.settings.namingPattern;
+      customTemplateInput.value = state.settings.customTemplate || '{date}_{docNo}_{customer}';
+      updatePatternPreview();
+      ocrLangSelect.value = state.settings.ocrLang;
+      compressQualitySelect.value = String(state.settings.compressQuality);
+      customPrefixInput.value = state.settings.customPrefixes || '';
+      connResult.className = 'conn-result';
+    }
+
+    function openSettings(focusKey = false) {
+      syncSettingsForm();
+      settingsModal.classList.add('open');
+      if (focusKey) setTimeout(() => apiKeyInput.focus(), 120);
+    }
+
+    function closeSettings() { settingsModal.classList.remove('open'); }
+
+    function saveSettings() {
+      const prevKey = state.settings.apiKey;
+      const prevModel = state.settings.aiModel;
+      state.settings.apiKey = apiKeyInput.value.trim();
+      state.settings.rememberKey = rememberKeyChk.checked;
+      state.settings.aiModel = aiModelSelect.value;
+      state.settings.aiConcurrency = Number(aiConcurrencySelect.value) || 3;
+      state.settings.namingPattern = namingPatternSelect.value;
+      state.settings.customTemplate = customTemplateInput.value.trim() || '{date}_{docNo}_{customer}';
+      state.settings.ocrLang = ocrLangSelect.value;
+      state.settings.compressQuality = Number(compressQualitySelect.value);
+      state.settings.customPrefixes = customPrefixInput.value.trim();
+      if (state.settings.apiKey !== prevKey || state.settings.aiModel !== prevModel) {
+        if (state.aiConn !== 'ok' || state.settings.apiKey !== prevKey) state.aiConn = 'unknown';
+      }
+      persistSettings();
+
+      // Rebuild filenames with the new naming pattern (keeps manual docNo/customer)
+      for (const it of state.items) {
+        if (it.status === 'success') {
+          it.newName = buildNewFilename(it.docType, it.docNo, it.customer, it.originalName, getExt(it.originalName), it.docDate, it.totalAmount);
+        }
+      }
+      dedupeNames();
+      renderTable();
+      updateAiPill();
+      closeSettings();
+      showToast('บันทึกการตั้งค่าเรียบร้อย');
+    }
+
+    // ================================================================
+    //  Events
+    // ================================================================
+    dropzone.addEventListener('click', () => fileInput.click());
+    dropzone.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fileInput.click(); }
+    });
+    fileInput.addEventListener('change', (e) => { addFiles(e.target.files); fileInput.value = ''; });
+    dropzone.addEventListener('dragover', (e) => { e.preventDefault(); dropzone.classList.add('drag-over'); });
+    dropzone.addEventListener('dragleave', () => dropzone.classList.remove('drag-over'));
+    dropzone.addEventListener('drop', (e) => { e.preventDefault(); dropzone.classList.remove('drag-over'); addFiles(e.dataTransfer.files); });
+    // Allow dropping anywhere on the page
+    window.addEventListener('dragover', (e) => e.preventDefault());
+    window.addEventListener('drop', (e) => {
+      e.preventDefault();
+      if (!dropzone.contains(e.target) && e.dataTransfer && e.dataTransfer.files.length) addFiles(e.dataTransfer.files);
+    });
+
+    engineSeg.addEventListener('click', (e) => {
+      const b = e.target.closest('.seg-btn');
+      if (!b || state.isProcessing) return;
+      state.settings.engine = b.dataset.engine;
+      persistSettings();
+      updateEngineUI();
+      if (state.settings.engine !== 'local' && !(state.settings.apiKey || '').trim()) {
+        showToast('ใส่ Gemini API Key เพื่อเปิดใช้งาน AI', 'warn');
+        openSettings(true);
+      }
+    });
+
+    processBtn.addEventListener('click', processAllFiles);
+    compressTopBtn.addEventListener('click', compressFiles);
+    compressTableBtn.addEventListener('click', compressFiles);
+    pickFolderBtn.addEventListener('click', pickSaveFolder);
+    downloadXlsxBtn.addEventListener('click', downloadXlsx);
+    downloadTxtBtn.addEventListener('click', downloadTxt);
+    downloadJsonBtn.addEventListener('click', downloadJson);
+    downloadZipBtn.addEventListener('click', downloadZip);
+    namingPatternSelect.addEventListener('change', updatePatternPreview);
+    customTemplateInput.addEventListener('input', updatePatternPreview);
+    bannerConnectBtn.addEventListener('click', () => openSettings(true));
+    bannerDismissBtn.addEventListener('click', () => { state.bannerDismissed = true; updateAiPill(); });
+    loadDemoBtn.addEventListener('click', () => { loadDemoData(); showToast('โหลดตัวอย่างเอกสาร 3 รายการเรียบร้อย'); });
+
+    clearBtn.addEventListener('click', () => {
+      state.items = [];
+      state.search = '';
+      searchInput.value = '';
+      fileChooseLabel.textContent = 'ยังไม่มีไฟล์ที่เลือก';
+      downloadReadyBar.style.display = 'none';
+      renderAll();
+      showToast('ล้างหน้าจอเรียบร้อย');
+    });
+
+    searchInput.addEventListener('input', (e) => { state.search = e.target.value; renderTable(); });
+
+    filterChips.addEventListener('click', (e) => {
+      const btn = e.target.closest('.chip');
+      if (!btn) return;
+      state.filter = btn.dataset.filter || 'all';
+      filterChips.querySelectorAll('.chip').forEach((c) => c.classList.toggle('active', c === btn));
+      renderTable();
+    });
+
+    fileTableBody.addEventListener('click', (e) => {
+      const p = e.target.closest('.preview-btn');
+      if (p) { openPreview(p.dataset.id); return; }
+      const rp = e.target.closest('.reprocess-btn');
+      if (rp) { reprocessSingleFile(rp.dataset.id); return; }
+      const d = e.target.closest('.single-dl-btn');
+      if (d) { downloadSingleFile(d.dataset.id); return; }
+      const r = e.target.closest('.remove-btn');
+      if (r && !state.isProcessing) {
+        state.items = state.items.filter((x) => x.id !== r.dataset.id);
+        fileChooseLabel.innerHTML = state.items.length ? `เลือกแล้ว <b>${state.items.length}</b> ไฟล์` : 'ยังไม่มีไฟล์ที่เลือก';
+        renderAll();
+      }
+    });
+
+    fileTableBody.addEventListener('input', (e) => {
+      const inp = e.target.closest('.rename-input');
+      if (!inp) return;
+      const item = state.items.find((x) => x.id === inp.dataset.id);
+      if (item) item.newName = inp.value;
+    });
+
+    // Modals & drawer
+    $('closePreviewBtn').addEventListener('click', () => previewModal.classList.remove('open'));
+    previewModal.addEventListener('click', (e) => { if (e.target === previewModal) previewModal.classList.remove('open'); });
+    $('openSettingsBtn').addEventListener('click', () => openSettings());
+    aiPill.addEventListener('click', () => openSettings(!(state.settings.apiKey || '').trim()));
+    $('closeSettingsBtn').addEventListener('click', closeSettings);
+    $('cancelSettingsBtn').addEventListener('click', closeSettings);
+    settingsModal.addEventListener('click', (e) => { if (e.target === settingsModal) closeSettings(); });
+    $('saveSettingsBtn').addEventListener('click', saveSettings);
+    testConnBtn.addEventListener('click', testConnection);
+    toggleKeyBtn.addEventListener('click', () => {
+      const show = apiKeyInput.type === 'password';
+      apiKeyInput.type = show ? 'text' : 'password';
+      toggleKeyBtn.textContent = show ? 'ซ่อน' : 'แสดง';
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { previewModal.classList.remove('open'); closeSettings(); }
+    });
+
+    window.addEventListener('online', () => { updateNetwork(); showToast('กลับมาออนไลน์แล้ว'); });
+    window.addEventListener('offline', () => { updateNetwork(); showToast('ขาดการเชื่อมต่ออินเทอร์เน็ต — ใช้โหมด OCR ออฟไลน์ได้', 'warn'); });
+
+    // ================================================================
+    //  Init
+    // ================================================================
+    updateNetwork();
+    updateEngineUI();
+    loadDemoData();
+  </script>
+</body>
+</html>
